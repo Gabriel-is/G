@@ -1,0 +1,17 @@
+[package]
+name = "g"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "R and tidyverse syntax on a fast columnar engine"
+
+[dependencies]
+polars = { version = "0.55", default-features = false, features = ["lazy", "csv", "fmt", "strings", "temporal", "abs", "round_series", "log", "cum_agg", "is_in", "concat_str"] }
+anyhow = "1"
+
+[profile.release]
+opt-level = 3
+codegen-units = 4
+
+[profile.dev]
+opt-level = 1
