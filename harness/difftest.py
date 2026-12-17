@@ -3,8 +3,10 @@
 then compare the `result` data frame each produced.
 
 Usage: python3 harness/difftest.py [--g target/release/g] [case-glob]
-Exit code is non-zero if any case FAILs. FALLBACK (g handed the script to
-GNU R) is reported but not a failure: it marks work still to port.
+Exit code is non-zero if any case FAILs. FALLBACK (exit 3: not ported) and
+PARSE-GAP (exit 4: g's parser rejected valid R) are reported but are not
+failures: they mark work still to port. A panic (exit 101) or any other
+error is a FAIL.
 """
 import csv, glob, math, os, subprocess, sys, tempfile, time
 
@@ -67,6 +69,8 @@ with tempfile.TemporaryDirectory() as tmp:
         gp, gt = run([G, "--no-fallback", g_script])
         if gp.returncode == 3:
             results.append((name, "FALLBACK", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
+        if gp.returncode == 4:
+            results.append((name, "PARSE-GAP", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
         if gp.returncode != 0:
             results.append((name, "FAIL", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
         diff = compare(read(r_out), read(g_out))
@@ -78,6 +82,6 @@ width = max(len(r[0]) for r in results) if results else 10
 for name, status, note, rt, gt in results:
     speed = f"R {rt*1000:6.0f} ms  g {gt*1000:5.0f} ms" if status == "PASS" else ""
     print(f"{status:9} {name:{width}}  {speed}  {' '.join(n for n in note if n)}")
-counts = {s: sum(1 for r in results if r[1] == s) for s in ("PASS", "FALLBACK", "FAIL", "R-ERROR")}
+counts = {s: sum(1 for r in results if r[1] == s) for s in ("PASS", "FALLBACK", "PARSE-GAP", "FAIL", "R-ERROR")}
 print("\n" + "  ".join(f"{k}: {v}" for k, v in counts.items()))
 sys.exit(1 if counts["FAIL"] or counts["R-ERROR"] else 0)

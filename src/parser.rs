@@ -119,7 +119,7 @@ impl Parser {
                             (_, Expr::Ident(n)) => n.clone(),
                             _ => bail!("bad namespaced call"),
                         },
-                        _ => bail!("calling non-name expressions is not ported yet"),
+                        _ => not_ported!("calling non-name expressions"),
                     };
                     self.next();
                     let args = self.args(Tok::RParen)?;
@@ -165,7 +165,7 @@ impl Parser {
             lhs = match op.as_str() {
                 "<-" => match lhs {
                     Expr::Ident(name) | Expr::Str(name) => Expr::Assign { name, value: Box::new(rhs) },
-                    _ => bail!("only simple assignment is ported yet"),
+                    _ => not_ported!("assignment to anything but a plain name"),
                 },
                 "|>" | "%>%" => pipe(lhs, rhs)?,
                 _ => Expr::Binary { op, l: Box::new(lhs), r: Box::new(rhs) },
@@ -226,7 +226,7 @@ impl Parser {
                 let e = self.expr(4)?;
                 Expr::Unary { op: o, e: Box::new(e) }
             }
-            Tok::Function => bail!("user-defined functions are not ported yet"),
+            Tok::Function => not_ported!("user-defined functions"),
             t => bail!("unexpected token {:?}", t),
         })
     }
@@ -274,7 +274,16 @@ fn pipe(lhs: Expr, rhs: Expr) -> Result<Expr> {
     }
 }
 
+/// Parse a script. Errors are either `NotPorted` (valid R syntax g doesn't
+/// handle yet) or `ParseError` (anything else the lexer/parser rejected).
 pub fn parse(src: &str) -> Result<Vec<Expr>> {
-    let toks = crate::lexer::lex(src)?;
-    Parser::new(toks).program()
+    let wrap = |e: anyhow::Error| {
+        if e.downcast_ref::<crate::error::NotPorted>().is_some() {
+            e
+        } else {
+            anyhow::Error::new(crate::error::ParseError(e.to_string()))
+        }
+    };
+    let toks = crate::lexer::lex(src).map_err(wrap)?;
+    Parser::new(toks).program().map_err(wrap)
 }

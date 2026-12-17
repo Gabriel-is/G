@@ -33,10 +33,13 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
 
 - `src/lexer.rs`, `src/parser.rs`: Pratt parser following R's precedence
   table (`?Syntax`). Native `|>` and magrittr `%>%` both become calls.
-- `src/eval.rs`: values (vectors, frames), verbs, and the `Mask` translator
-  that implements data masking and R's NA rules (`na.rm`, `if_else` with NA
-  conditions, NA ordering in `arrange`).
-- `src/main.rs`: CLI and fallback bridge.
+- `src/eval/`: `mod.rs` (interpreter core), `value.rs` (R values, frames,
+  printing), `verbs.rs` (dplyr verbs), `select.rs` (tidyselect), `mask.rs`
+  (the translator that implements data masking and R's NA rules).
+- `src/error.rs`: error kinds and exit codes. NotPorted (3) and ParseError
+  (4) fall back to GNU R; a panic (101) falls back with a bug notice; any
+  other error is a real runtime error (1) and does not fall back.
+- `src/main.rs`: CLI, panic guard and fallback bridge.
 
 ## Semantics to match (and how)
 

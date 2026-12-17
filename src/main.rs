@@ -1,11 +1,12 @@
 //! g — R and tidyverse syntax on a fast columnar engine.
 //!
 //! Usage: g [--no-fallback] script.R
-//! Anything g hasn't ported yet runs under GNU R (Rscript) instead,
-//! so a script always produces an answer.
+//! Anything g can't run natively runs under GNU R (Rscript) instead, so a
+//! script always produces an answer. See src/error.rs for the exit codes.
 
+use g::error::{kind, Kind};
 use g::{eval, parser};
-
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::{exit, Command};
 
 fn main() {
@@ -31,29 +32,40 @@ fn main() {
         }
     };
 
-    let result = parser::parse(&src).and_then(|prog| eval::Interp::new().run(&prog));
-    match result {
-        Ok(()) => {}
-        Err(e) => {
-            let not_ported = e.downcast_ref::<eval::NotPorted>().is_some() || is_parse_gap(&e);
-            if not_ported && !no_fallback {
-                eprintln!("g: {e} — running this script under GNU R instead");
-                match Command::new("Rscript").arg(&path).status() {
-                    Ok(s) => exit(s.code().unwrap_or(1)),
-                    Err(_) => {
-                        eprintln!("g: GNU R (Rscript) isn't installed, so there's nothing to fall back to");
-                        exit(1);
-                    }
-                }
+    // Keep the default panic message off stderr; we report panics ourselves.
+    std::panic::set_hook(Box::new(|_| {}));
+    let outcome = catch_unwind(AssertUnwindSafe(|| parser::parse(&src).and_then(|prog| eval::Interp::new().run(&prog))));
+
+    let (reason, code) = match outcome {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) => match kind(&e) {
+            Kind::NotPorted => (format!("{e}"), 3),
+            Kind::Parse => (format!("g couldn't parse this script ({e})"), 4),
+            Kind::Runtime => {
+                eprintln!("Error: {e}");
+                exit(1);
             }
-            eprintln!("Error: {e}");
-            exit(if not_ported { 3 } else { 1 });
+        },
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "unknown panic".into());
+            (format!("internal error in g, please report it: {msg}"), 101)
+        }
+    };
+
+    if no_fallback {
+        eprintln!("g: {reason}");
+        exit(code);
+    }
+    eprintln!("g: {reason} — running this script under GNU R instead");
+    match Command::new("Rscript").arg(&path).status() {
+        Ok(s) => exit(s.code().unwrap_or(1)),
+        Err(_) => {
+            eprintln!("g: GNU R (Rscript) isn't installed, so there's nothing to fall back to");
+            exit(code);
         }
     }
-}
-
-/// Parser gaps (syntax R accepts but g doesn't yet) also fall back.
-fn is_parse_gap(e: &anyhow::Error) -> bool {
-    let m = e.to_string();
-    m.contains("not ported yet") || m.contains("expected") || m.contains("unexpected")
 }
