@@ -1,0 +1,13 @@
+order_id,customer,region,item,qty,price,day
+1,ann,north,apple,3,0.5,2024-01-05
+2,bob,south,pear,1,0.75,2024-01-06
+3,ann,north,pear,2,0.75,2024-02-10
+4,cat,east,apple,5,0.5,2024-02-11
+5,bob,south,fig,NA,2,2024-02-29
+6,dan,NA,apple,4,0.5,2024-03-01
+7,cat,east,fig,1,2,2024-03-15
+8,ann,north,apple,6,0.5,2024-03-31
+9,eve,west,pear,2,0.75,2024-04-01
+10,bob,south,apple,3,0.5,2024-04-07
+11,cat,east,pear,2,NA,2024-04-20
+12,dan,NA,fig,1,2,2024-05-01
