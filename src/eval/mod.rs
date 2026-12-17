@@ -16,6 +16,7 @@ pub use crate::error::NotPorted;
 mod join;
 mod mask;
 mod select;
+mod slice;
 mod value;
 mod verbs;
 
@@ -160,6 +161,9 @@ impl Interp {
             _ => {}
         }
         if let Some(v) = self.join(f, args)? {
+            return Ok(v);
+        }
+        if let Some(v) = self.slice(f, args)? {
             return Ok(v);
         }
         if let Some(v) = self.verb(f, args)? {
