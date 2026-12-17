@@ -1,0 +1,237 @@
+//! One test per row of the "Semantics to match" table in PLAN.md.
+//! Each expected value is what GNU R + dplyr 1.1.4 returns.
+
+use g::eval::{Interp, Value};
+use g::parser::parse;
+use polars::prelude::*;
+use std::io::Write;
+
+/// Run a script and return the data frame bound to `result`.
+fn run(src: &str) -> DataFrame {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    it.run(&parse(src).expect("parse")).expect("run");
+    match it.env.get("result").expect("no `result`") {
+        Value::Frame(f) => f.lf.clone().collect().expect("collect"),
+        _ => panic!("`result` is not a data frame"),
+    }
+}
+
+/// Run a script and return the vector bound to `result`.
+fn run_num(src: &str) -> Vec<Option<f64>> {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    it.run(&parse(src).expect("parse")).expect("run");
+    match it.env.get("result").expect("no `result`") {
+        Value::Num(v) => v.clone(),
+        _ => panic!("`result` is not numeric"),
+    }
+}
+
+fn nums(df: &DataFrame, col: &str) -> Vec<Option<f64>> {
+    df.column(col).unwrap().cast(&DataType::Float64).unwrap().f64().unwrap().iter().collect()
+}
+
+fn strs(df: &DataFrame, col: &str) -> Vec<Option<String>> {
+    df.column(col).unwrap().str().unwrap().iter().map(|o| o.map(String::from)).collect()
+}
+
+fn bools(df: &DataFrame, col: &str) -> Vec<Option<bool>> {
+    df.column(col).unwrap().bool().unwrap().iter().collect()
+}
+
+/// Write a CSV to a temp file and return a `read_csv(...)` call for it.
+fn csv(name: &str, body: &str) -> String {
+    let path = std::env::temp_dir().join(format!("g-sem-{}-{name}.csv", std::process::id()));
+    std::fs::File::create(&path).unwrap().write_all(body.as_bytes()).unwrap();
+    format!("read_csv(\"{}\")", path.display())
+}
+
+const DATA: &str = "g,x,y\na,1,10\na,2,NA\nb,3,30\nb,NA,40\nc,5,50\n";
+
+#[test]
+fn read_csv_numbers_are_doubles() {
+    let df = run(&format!("result <- {}", csv("dbl", DATA)));
+    assert_eq!(df.column("x").unwrap().dtype(), &DataType::Float64);
+}
+
+#[test]
+fn read_csv_na_and_empty_are_missing() {
+    let df = run(&format!("result <- {}", csv("na", "a,b\n1,\nNA,x\n")));
+    assert_eq!(nums(&df, "a"), vec![Some(1.0), None]);
+    assert_eq!(strs(&df, "b"), vec![None, Some("x".into())]);
+}
+
+#[test]
+fn mean_is_na_with_any_na_unless_na_rm() {
+    let df = run(&format!("result <- {} |> summarise(m = mean(y), m2 = mean(y, na.rm = TRUE))", csv("mean", DATA)));
+    assert_eq!(nums(&df, "m"), vec![None]);
+    assert_eq!(nums(&df, "m2"), vec![Some(32.5)]);
+}
+
+#[test]
+fn sum_min_max_follow_na_rm_too() {
+    let df = run(&format!(
+        "result <- {} |> summarise(s = sum(x), s2 = sum(x, na.rm = TRUE), mn = min(x, na.rm = TRUE), mx = max(x))",
+        csv("sum", DATA)
+    ));
+    assert_eq!(nums(&df, "s"), vec![None]);
+    assert_eq!(nums(&df, "s2"), vec![Some(11.0)]);
+    assert_eq!(nums(&df, "mn"), vec![Some(1.0)]);
+    assert_eq!(nums(&df, "mx"), vec![None]);
+}
+
+#[test]
+fn grouped_mutate_aggregates_per_group() {
+    let df = run(&format!("result <- {} |> group_by(g) |> mutate(m = mean(x, na.rm = TRUE), k = n())", csv("gm", DATA)));
+    assert_eq!(nums(&df, "m"), vec![Some(1.5), Some(1.5), Some(3.0), Some(3.0), Some(5.0)]);
+    assert_eq!(nums(&df, "k"), vec![Some(2.0), Some(2.0), Some(2.0), Some(2.0), Some(1.0)]);
+}
+
+#[test]
+fn grouped_filter_aggregates_per_group() {
+    let df = run(&format!("result <- {} |> group_by(g) |> filter(y == max(y, na.rm = TRUE))", csv("gf", DATA)));
+    assert_eq!(nums(&df, "y"), vec![Some(10.0), Some(40.0), Some(50.0)]);
+}
+
+#[test]
+fn summarise_sorts_by_keys_and_drops_last_group() {
+    let src = csv("gs", "a,b,v\nz,2,1\nz,1,2\nm,1,3\n");
+    let mut it = Interp::new();
+    it.autoprint = false;
+    it.run(&parse(&format!("result <- {src} |> group_by(a, b) |> summarise(t = sum(v))")).unwrap()).unwrap();
+    let Value::Frame(f) = it.env.get("result").unwrap() else { panic!() };
+    assert_eq!(f.groups, vec!["a".to_string()], "drops last grouping level");
+    let df = f.lf.clone().collect().unwrap();
+    assert_eq!(strs(&df, "a"), vec![Some("m".into()), Some("z".into()), Some("z".into())]);
+    assert_eq!(nums(&df, "b"), vec![Some(1.0), Some(1.0), Some(2.0)]);
+}
+
+#[test]
+fn summarise_groups_option() {
+    let src = csv("gopt", "a,b,v\nz,2,1\n");
+    for (opt, expect) in [("drop", vec![]), ("keep", vec!["a".to_string(), "b".to_string()])] {
+        let mut it = Interp::new();
+        it.autoprint = false;
+        it.run(&parse(&format!("result <- {src} |> group_by(a, b) |> summarise(t = sum(v), .groups = \"{opt}\")")).unwrap()).unwrap();
+        let Value::Frame(f) = it.env.get("result").unwrap() else { panic!() };
+        assert_eq!(f.groups, expect, ".groups = {opt}");
+    }
+}
+
+#[test]
+fn arrange_puts_na_last_both_directions() {
+    let src = csv("arr", "k,v\n1,2\n2,NA\n3,1\n");
+    assert_eq!(nums(&run(&format!("result <- {src} |> arrange(v)")), "k"), vec![Some(3.0), Some(1.0), Some(2.0)]);
+    assert_eq!(nums(&run(&format!("result <- {src} |> arrange(desc(v))")), "k"), vec![Some(1.0), Some(3.0), Some(2.0)]);
+}
+
+#[test]
+fn arrange_is_stable() {
+    let src = csv("stable", "k,v\n1,5\n2,5\n3,5\n4,1\n");
+    assert_eq!(nums(&run(&format!("result <- {src} |> arrange(v)")), "k"), vec![Some(4.0), Some(1.0), Some(2.0), Some(3.0)]);
+}
+
+#[test]
+fn arrange_uses_c_locale() {
+    // dplyr >= 1.1 sorts strings in the C locale: uppercase before lowercase
+    let src = csv("loc", "s\nb\nB\na\nA\n");
+    assert_eq!(
+        strs(&run(&format!("result <- {src} |> arrange(s)")), "s"),
+        vec![Some("A".into()), Some("B".into()), Some("a".into()), Some("b".into())]
+    );
+}
+
+#[test]
+fn round_is_half_to_even() {
+    assert_eq!(run_num("result <- round(c(0.5, 1.5, 2.5, -0.5, -1.5))"), vec![Some(0.0), Some(2.0), Some(2.0), Some(-0.0), Some(-2.0)]);
+    assert_eq!(run_num("result <- round(2.675, 2)"), vec![Some(2.67)]); // 2.675 is below the midpoint in binary
+}
+
+#[test]
+fn ifelse_with_na_condition_is_na() {
+    let df = run(&format!("result <- {} |> mutate(z = ifelse(y > 20, \"hi\", \"lo\"))", csv("ife", DATA)));
+    assert_eq!(strs(&df, "z"), vec![Some("lo".into()), None, Some("hi".into()), Some("hi".into()), Some("hi".into())]);
+}
+
+#[test]
+fn case_when_treats_na_condition_as_false() {
+    let df = run(&format!("result <- {} |> mutate(z = case_when(y > 20 ~ \"hi\", .default = \"other\"))", csv("cw", DATA)));
+    assert_eq!(strs(&df, "z")[1], Some("other".into()));
+}
+
+#[test]
+fn modulo_takes_sign_of_divisor() {
+    assert_eq!(run_num("result <- c(-7, 7, -7, 7) %% c(3, 3, -3, -3)"), vec![Some(2.0), Some(1.0), Some(-1.0), Some(-2.0)]);
+    assert_eq!(run_num("result <- -7 %/% 2"), vec![Some(-4.0)]);
+}
+
+#[test]
+fn na_in_set_is_false() {
+    let df = run(&format!("result <- {} |> mutate(z = x %in% c(1, 3))", csv("in", DATA)));
+    assert_eq!(bools(&df, "z"), vec![Some(true), Some(false), Some(true), Some(false), Some(false)]);
+}
+
+#[test]
+fn division_is_always_double() {
+    assert_eq!(run_num("result <- 7L / 2L"), vec![Some(3.5)]);
+}
+
+#[test]
+fn column_names_win_over_environment_variables() {
+    let df = run(&format!("x <- 100\nresult <- {} |> filter(x > 2)", csv("mask", DATA)));
+    assert_eq!(df.height(), 2, "x refers to the column, not the variable");
+}
+
+#[test]
+fn environment_variables_fill_in_when_no_column_matches() {
+    let df = run(&format!("cut <- 2\nresult <- {} |> filter(x > cut)", csv("env", DATA)));
+    assert_eq!(df.height(), 2);
+}
+
+#[test]
+fn filter_drops_rows_where_condition_is_na() {
+    let df = run(&format!("result <- {} |> filter(y > 0)", csv("fna", DATA)));
+    assert_eq!(df.height(), 4);
+}
+
+#[test]
+fn select_keeps_grouping_columns() {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    it.run(&parse(&format!("result <- {} |> group_by(g) |> select(x)", csv("sel", DATA))).unwrap()).unwrap();
+    let Value::Frame(f) = it.env.get("result").unwrap() else { panic!() };
+    let names: Vec<String> = f.lf.clone().collect().unwrap().get_column_names().iter().map(|s| s.to_string()).collect();
+    assert_eq!(names, vec!["g", "x"]);
+}
+
+#[test]
+fn mutate_sees_columns_created_earlier_in_the_same_call() {
+    let df = run(&format!("result <- {} |> mutate(a = x * 2, b = a + 1)", csv("seq", DATA)));
+    assert_eq!(nums(&df, "b")[0], Some(3.0));
+}
+
+#[test]
+fn unported_function_raises_not_ported() {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    let err = it.run(&parse(&format!("result <- {} |> mutate(z = weird_fn(x))", csv("np", DATA))).unwrap()).unwrap_err();
+    assert!(err.downcast_ref::<g::eval::NotPorted>().is_some(), "got: {err}");
+}
+
+#[test]
+fn round_matches_r_on_binary_edge_cases() {
+    // values from GNU R 4.x
+    assert_eq!(run_num("result <- round(c(0.125, 0.285, 1.005), 2)"), vec![Some(0.12), Some(0.28), Some(1.0)]);
+    let r = |x: f64, d: i32| g::eval::r_round(x, d);
+    assert_eq!(r(0.125, 2), 0.12);
+    assert_eq!(r(0.285, 2), 0.28);
+    assert_eq!(r(1.005, 2), 1.0);
+    assert_eq!(r(0.15, 1), 0.1);
+    assert_eq!(r(0.25, 1), 0.2);
+    assert_eq!(r(0.35, 1), 0.3);
+    assert_eq!(r(-2.5, 0), -2.0);
+    assert_eq!(r(0.505, 2), 0.5);
+    assert_eq!(r(2.675, 2), 2.67);
+    assert_eq!(r(123.456, -1), 120.0);
+}

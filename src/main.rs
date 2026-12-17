@@ -4,9 +4,7 @@
 //! Anything g hasn't ported yet runs under GNU R (Rscript) instead,
 //! so a script always produces an answer.
 
-mod eval;
-mod lexer;
-mod parser;
+use g::{eval, parser};
 
 use std::process::{exit, Command};
 
