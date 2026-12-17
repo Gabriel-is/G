@@ -1,0 +1,11 @@
+order_id,customer,qty,n_item
+2,bob,1,4
+3,ann,2,4
+4,cat,5,4
+6,dan,4,4
+7,cat,1,2
+8,ann,6,4
+9,eve,2,4
+10,bob,3,4
+11,cat,2,4
+12,dan,1,2

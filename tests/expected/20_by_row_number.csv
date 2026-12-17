@@ -1,0 +1,13 @@
+order_id,customer,nth,spend,cust_spend,qty_rank
+1,ann,1,1.5,6,7
+2,bob,1,0.75,2.25,1
+3,ann,2,1.5,6,4
+4,cat,1,2.5,4.5,10
+5,bob,2,NA,2.25,NA
+6,dan,1,2,4,9
+7,cat,2,2,4.5,2
+8,ann,3,3,6,11
+9,eve,1,1.5,1.5,5
+10,bob,3,1.5,2.25,8
+11,cat,3,NA,4.5,6
+12,dan,2,2,4,3
