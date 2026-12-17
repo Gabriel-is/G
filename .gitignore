@@ -2,3 +2,5 @@ target/
 bench/big.csv
 bench/out.csv
 bench/r_out.csv
+bench/facts.csv
+bench/dims.csv
