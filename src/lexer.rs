@@ -13,6 +13,7 @@ pub enum Tok {
     Na,
     Null,
     Function,
+    Backslash, // \(x) lambda shorthand
     Assign,      // <- or =  (= resolved by the parser)
     Eq,          // =
     Pipe,        // |> or %>%
@@ -154,6 +155,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
                     ',' => Tok::Comma,
                     '$' => Tok::Dollar,
                     ':' => Tok::Colon,
+                    '\\' => Tok::Backslash,
                     '=' => Tok::Eq,
                     '+' | '-' | '*' | '/' | '^' | '<' | '>' | '&' | '|' | '!' | '~' => Tok::Op(c.to_string()),
                     _ => bail!("unexpected character '{c}'"),

@@ -19,6 +19,8 @@ pub enum Expr {
     Dollar { obj: Box<Expr>, name: String },
     Index { obj: Box<Expr>, args: Vec<Arg> },
     Block(Vec<Expr>),
+    /// `function(x, y) body` or `\(x) body`
+    Lambda { params: Vec<String>, body: Box<Expr> },
 }
 
 #[derive(Debug, Clone)]
@@ -226,7 +228,32 @@ impl Parser {
                 let e = self.expr(4)?;
                 Expr::Unary { op: o, e: Box::new(e) }
             }
-            Tok::Function => not_ported!("user-defined functions"),
+            Tok::Function | Tok::Backslash => {
+                self.expect(Tok::LParen)?;
+                let mut params = Vec::new();
+                loop {
+                    self.skip_nl();
+                    match self.next() {
+                        Tok::RParen => break,
+                        Tok::Ident(p) => {
+                            if *self.peek() == Tok::Eq {
+                                not_ported!("default argument values");
+                            }
+                            params.push(p);
+                            self.skip_nl();
+                            match self.next() {
+                                Tok::Comma => continue,
+                                Tok::RParen => break,
+                                t => bail!("expected ',' or ')' in function parameters, got {:?}", t),
+                            }
+                        }
+                        t => bail!("expected a parameter name, got {:?}", t),
+                    }
+                }
+                self.skip_nl();
+                let body = self.expr(1)?;
+                Expr::Lambda { params, body: Box::new(body) }
+            }
             t => bail!("unexpected token {:?}", t),
         })
     }

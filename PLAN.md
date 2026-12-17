@@ -54,6 +54,9 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
 | `ifelse(NA, a, b)` is NA | explicit null branch |
 | `%%` takes the sign of the divisor | `a - b * floor(a / b)` |
 | `NA %in% x` is FALSE | `is_in(...).fill_null(false)` |
+| `summarise(.by =)` keeps first-appearance order and ungroups | `group_by_stable`, no sort |
+| `row_number(x)` breaks ties by position; ranks keep NA | `rank(Ordinal / Min / Dense)` |
+| `across()` skips grouping columns; names `{.col}` or `{.col}_{.fn}` | expanded before translation |
 | aggregate of nothing: max -Inf, min Inf, sum 0, mean NaN, median/sd/var NA | `when(count == 0)` fixed values |
 | NaN counts as missing for `is.na`, comparisons, `na.rm` and sort order | `fill_nan(NA)` on numeric operands |
 | readr reads an all-NA column (first 1000 rows) as logical | cast to Boolean on read |
@@ -67,8 +70,11 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
   count, distinct, head/slice_head, pull, write_csv; common scalar and
   aggregate functions; case_when, if_else, paste, %in%; fallback bridge;
   differential harness.
-- **M1 — everyday dplyr:** joins (`left_join`, `inner_join`, `anti_join`…),
-  `across()`, `slice_*`, `n()` in more places, `row_number()`, `.by =`,
+- **M1 — everyday dplyr (in progress):** done: `.by =` (filter, mutate,
+  summarise), `across()` (tidyselect incl. `where()`, functions, `\(x)`
+  lambdas, `~ .x` formulas, `list()` of functions, `.names`),
+  `row_number()`, `min_rank()`, `dense_rank()`. To do: joins (`left_join`,
+  `inner_join`, `anti_join`…), `slice_*`, `n()` in more places,
   summaries that reference earlier summaries, `group_by` on expressions,
   factors as Categorical, Dates/POSIXct, `lubridate` basics.
 - **M2 — tidyr + readr + stringr:** `pivot_longer/wider`, `separate`,

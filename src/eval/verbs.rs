@@ -1,6 +1,7 @@
 //! dplyr verbs. Each verb takes a frame and returns a frame (lazy).
 
 use super::*;
+use super::across::{expand_across, is_across};
 use super::select::select_names;
 
 impl Interp {
@@ -14,8 +15,29 @@ impl Interp {
             return Ok(None);
         }
         let fr = self.frame_arg(args)?;
-        let rest = &args[1..];
         let mut schema = fr.lf.clone().collect_schema()?;
+        // `.by = cols`: group for this one operation, return ungrouped
+        let mut by: Option<Vec<String>> = None;
+        let mut rest_owned: Vec<Arg> = Vec::new();
+        for a in &args[1..] {
+            if a.name.as_deref() == Some(".by") {
+                if !["filter", "mutate", "transmute", "summarise", "summarize"].contains(&f) {
+                    not_ported!(".by in {f}()");
+                }
+                if !fr.groups.is_empty() {
+                    bail!("Can't supply `.by` when `.data` is a grouped data frame.");
+                }
+                by = Some(select_names(&schema, &[Arg { name: None, value: a.value.clone() }])?);
+            } else {
+                rest_owned.push(a.clone());
+            }
+        }
+        let rest = &rest_owned[..];
+        let by_mode = by.is_some();
+        let fr = match by {
+            Some(b) => Frame { lf: fr.lf, groups: b },
+            None => fr,
+        };
         let over: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
         let window = if over.is_empty() { None } else { Some(over.clone()) };
         let out = match f {
@@ -23,6 +45,11 @@ impl Interp {
                 let mask = Mask { schema: &schema, env: &self.env, over: window };
                 let mut pred: Option<Expr> = None;
                 for a in rest {
+                    match a.name.as_deref() {
+                        Some(n) if n.starts_with('.') => not_ported!("filter option {n}"),
+                        Some(_) => bail!("We detected a named input. This usually means that you've used `=` instead of `==`."),
+                        None => {}
+                    }
                     let e = mask.expr(&a.value)?;
                     pred = Some(match pred {
                         None => e,
@@ -37,7 +64,9 @@ impl Interp {
             "mutate" | "transmute" => {
                 let mut lf = fr.lf;
                 let mut created = Vec::new();
-                for a in rest {
+                for a0 in rest {
+                  let items = if is_across(a0) { expand_across(&a0.value, &schema, &fr.groups)? } else { vec![a0.clone()] };
+                  for a in &items {
                     let name = match &a.name {
                         Some(n) if n.starts_with('.') => not_ported!("mutate option {n}"),
                         Some(n) => n.clone(),
@@ -54,6 +83,7 @@ impl Interp {
                         created.push(name);
                     }
                     schema = lf.collect_schema()?;
+                  }
                 }
                 if f == "transmute" {
                     let mut keep: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
@@ -109,7 +139,15 @@ impl Interp {
                 let mut names: Vec<String> = Vec::new();
                 {
                     let mask = Mask { schema: &schema, env: &self.env, over: None };
+                    let mut expanded = Vec::new();
                     for a in rest {
+                        if is_across(a) {
+                            expanded.extend(expand_across(&a.value, &schema, &fr.groups)?);
+                        } else {
+                            expanded.push(a.clone());
+                        }
+                    }
+                    for a in &expanded {
                         match &a.name {
                             Some(n) if n == ".groups" => groups_opt = Some(lit_string(&a.value)?),
                             Some(n) if n.starts_with('.') => not_ported!("summarise option {n}"),
@@ -126,6 +164,13 @@ impl Interp {
                 }
                 if fr.groups.is_empty() {
                     Frame { lf: fr.lf.select(aggs), groups: vec![] }
+                } else if by_mode {
+                    if groups_opt.is_some() {
+                        bail!("Can't supply both `.by` and `.groups`.");
+                    }
+                    // summarise(.by =) keeps groups in order of first appearance, unsorted
+                    let keys: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
+                    Frame { lf: fr.lf.group_by_stable(keys).agg(aggs), groups: vec![] }
                 } else {
                     let keys: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
                     let lf = fr
@@ -230,6 +275,7 @@ impl Interp {
             }
             _ => unreachable!(),
         };
+        let out = if by_mode { Frame { lf: out.lf, groups: vec![] } } else { out };
         Ok(Some(Value::Frame(out)))
     }
 }

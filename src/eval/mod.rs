@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 pub use crate::error::NotPorted;
 
+mod across;
 mod mask;
 mod select;
 mod value;
@@ -86,6 +87,7 @@ impl Interp {
             }
             A::Call { f, args } => self.call(f, args)?,
             A::Index { .. } => not_ported!("[ indexing"),
+            A::Lambda { .. } => not_ported!("user-defined functions"),
         })
     }
 

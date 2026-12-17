@@ -8,8 +8,37 @@ pub(super) fn select_names(schema: &Schema, args: &[Arg]) -> Result<Vec<String>>
     let mut out: Vec<String> = Vec::new();
     let mut excluded = Vec::new();
     let mut any_positive = false;
-    fn resolve(all: &[String], e: &A) -> Result<Vec<String>> {
+    fn resolve(all: &[String], schema: &Schema, e: &A) -> Result<Vec<String>> {
         Ok(match e {
+            A::Call { f, args } if f == "c" => {
+                let mut out: Vec<String> = Vec::new();
+                for a in args {
+                    for n in resolve(all, schema, &a.value)? {
+                        if !out.contains(&n) {
+                            out.push(n);
+                        }
+                    }
+                }
+                out
+            }
+            A::Call { f, args } if f == "where" => {
+                let pred = match args.first().map(|a| &a.value) {
+                    Some(A::Ident(p)) => p.as_str(),
+                    _ => not_ported!("where() with anything but a type predicate"),
+                };
+                let keep = |dt: &DataType| match pred {
+                    "is.numeric" => dt.is_primitive_numeric(),
+                    "is.double" => dt.is_float(),
+                    "is.integer" => dt.is_integer(),
+                    "is.character" => dt == &DataType::String,
+                    "is.logical" => dt == &DataType::Boolean,
+                    _ => false,
+                };
+                if !["is.numeric", "is.double", "is.integer", "is.character", "is.logical"].contains(&pred) {
+                    not_ported!("where({pred})");
+                }
+                schema.iter().filter(|(_, dt)| keep(dt)).map(|(n, _)| n.to_string()).collect()
+            }
             A::Ident(n) | A::Str(n) => {
                 if !all.contains(n) {
                     bail!("Column `{n}` doesn't exist.");
@@ -17,8 +46,8 @@ pub(super) fn select_names(schema: &Schema, args: &[Arg]) -> Result<Vec<String>>
                 vec![n.clone()]
             }
             A::Binary { op, l, r } if op == ":" => {
-                let a = resolve(all, l)?[0].clone();
-                let b = resolve(all, r)?[0].clone();
+                let a = resolve(all, schema, l)?[0].clone();
+                let b = resolve(all, schema, r)?[0].clone();
                 let pos = |n: &str| all.iter().position(|x| x == n).ok_or_else(|| anyhow!("Column `{n}` doesn't exist."));
                 let (i, j) = (pos(&a)?, pos(&b)?);
                 let (i, j) = if i <= j { (i, j) } else { (j, i) };
@@ -52,11 +81,11 @@ pub(super) fn select_names(schema: &Schema, args: &[Arg]) -> Result<Vec<String>>
             not_ported!("renaming inside select");
         }
         match &a.value {
-            A::Unary { op, e } if op == "-" => excluded.extend(resolve(&all, e)?),
-            A::Unary { op, e } if op == "!" => excluded.extend(resolve(&all, e)?),
+            A::Unary { op, e } if op == "-" => excluded.extend(resolve(&all, schema, e)?),
+            A::Unary { op, e } if op == "!" => excluded.extend(resolve(&all, schema, e)?),
             e => {
                 any_positive = true;
-                for n in resolve(&all, e)? {
+                for n in resolve(&all, schema, e)? {
                     if !out.contains(&n) {
                         out.push(n)
                     }

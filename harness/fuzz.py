@@ -93,7 +93,8 @@ class Pipe:
         return f"{f}({c}{na})"
 
     def step(self):
-        kinds = ["filter", "mutate", "arrange", "summarise", "count", "distinct", "select", "gmutate", "gfilter"]
+        kinds = ["filter", "mutate", "arrange", "summarise", "count", "distinct", "select", "gmutate", "gfilter",
+                 "bysum", "bymutate", "rank", "across_m", "across_s"]
         if not self.num:
             kinds = ["arrange", "distinct"] if self.chr else ["arrange"]
         kind = rng.choice(kinds)
@@ -136,6 +137,49 @@ class Pipe:
         if kind == "gfilter" and self.chr:
             c = rng.choice(self.num)
             return f"group_by({rng.choice(self.chr)}) |> filter({c} >= median({c}, na.rm = TRUE)) |> ungroup()"
+        if kind == "bysum" and self.chr:
+            keys = rng.sample(self.chr, k=rng.randint(1, len(self.chr)))
+            aggs = {self.fresh(): self.agg() for _ in range(rng.randint(1, 2))}
+            self.chr, self.num = keys, list(aggs)
+            by = keys[0] if len(keys) == 1 else "c(" + ", ".join(keys) + ")"
+            return "summarise(" + ", ".join(f"{k} = {v}" for k, v in aggs.items()) + f", .by = {by})"
+        if kind == "bymutate" and self.chr:
+            v = self.fresh()
+            c = rng.choice(self.num)
+            self.num.append(v)
+            return f"mutate({v} = {c} - mean({c}, na.rm = TRUE), .by = {rng.choice(self.chr)})"
+        if kind == "rank":
+            v = self.fresh()
+            fn = rng.choice(["row_number", "min_rank", "dense_rank"])
+            c = rng.choice(self.num)
+            arg = rng.choice([c, f"desc({c})"]) if fn != "row_number" or rng.random() < 0.7 else ""
+            self.num.append(v)
+            grouped = self.chr and rng.random() < 0.5
+            step = f"mutate({v} = {fn}({arg}))"
+            return f"group_by({rng.choice(self.chr)}) |> {step} |> ungroup()" if grouped else step
+        if kind == "across_m":
+            cols = rng.sample(self.num, k=rng.randint(1, len(self.num)))
+            fn = rng.choice(["\\(x) x * 2", "~ round(.x, 1)", "abs", "\\(x) x - mean(x, na.rm = TRUE)"])
+            return f"mutate(across(c({', '.join(cols)}), {fn}))"
+        if kind == "across_s" and self.chr:
+            key = rng.choice(self.chr)
+            cols = [c for c in self.num if c != key]
+            if not cols:
+                return f"filter({self.cond()})"
+            cols = rng.sample(cols, k=rng.randint(1, len(cols)))
+            fns = rng.choice([
+                "\\(x) mean(x, na.rm = TRUE)",
+                "list(lo = \\(x) min(x, na.rm = TRUE), hi = ~ max(.x, na.rm = TRUE))",
+                "~ sum(.x)",
+            ])
+            names = []
+            for c in cols:
+                if fns.startswith("list("):
+                    names += [f"{c}_lo", f"{c}_hi"]
+                else:
+                    names.append(c)
+            self.chr, self.num = [key], names
+            return f"group_by({key}) |> summarise(across(c({', '.join(cols)}), {fns}), .groups = \"drop\")"
         return f"filter({self.cond()})" if self.num else "arrange(" + self.chr[0] + ")"
 
 def gen_pipeline():

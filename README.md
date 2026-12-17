@@ -14,17 +14,18 @@ cargo build --release
 ./target/release/g --no-fallback script.R  # exit code 3 = not ported yet
 ```
 
-## Status (M0)
+## Status (M0 + early M1)
 
 Native: `read_csv`, `filter`, `mutate`, `transmute`, `select` (with
 `starts_with`/`ends_with`/`contains`/`everything`, `-col`, `a:b`), `rename`,
 `group_by`, `ungroup`, `summarise`, `arrange`/`desc`, `count`, `distinct`,
-`head`/`slice_head`, `pull`, `write_csv`; `mean sum min max median sd var
+`head`/`slice_head`, `pull`, `write_csv`; `.by =`; `across()` with
+`where()`, lambdas and formulas; `mean sum min max median sd var
 n n_distinct first last cumsum lag lead is.na abs sqrt exp log round
 as.numeric as.integer as.character toupper tolower nchar paste paste0
-ifelse if_else case_when %in%`; `|>` and `%>%`.
+ifelse if_else case_when row_number min_rank dense_rank %in%`; `|>` and `%>%`.
 
-Differential tests vs GNU R + dplyr 1.1.4: 15 cases, 14 native PASS, 1
+Differential tests vs GNU R + dplyr 1.1.4: 18 cases, 17 native PASS, 1
 FALLBACK (user-defined function), 0 FAIL.
 
 Benchmark (`bench/groupby.R`: filter, group by 2 keys, 3 aggregates, sort,

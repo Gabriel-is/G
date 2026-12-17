@@ -181,6 +181,28 @@ impl<'a> Mask<'a> {
                 self.agg(x.clone(), base, na_rm, empty)
             }
             "n" => self.windowed(len().cast(DataType::Int32)),
+            "row_number" if args.is_empty() => {
+                // 1..n (within each group): cumulative sum of a column of ones
+                let any = self.schema.iter_names().next().ok_or_else(|| anyhow!("row_number() on a frame with no columns"))?;
+                let ones = col(any.clone()).is_null().cast(DataType::Int32) * lit(0) + lit(1);
+                self.windowed(ones.cum_sum(false))
+            }
+            "row_number" | "min_rank" | "dense_rank" => {
+                let a = args.iter().find(|a| a.name.is_none()).ok_or_else(|| anyhow!("{f}() needs a column"))?;
+                let (inner, descending) = match &a.value {
+                    A::Call { f: d, args: da } if d == "desc" => {
+                        (&da.first().ok_or_else(|| anyhow!("desc() needs an argument"))?.value, true)
+                    }
+                    v => (v, false),
+                };
+                let method = match f {
+                    "row_number" => RankMethod::Ordinal, // ties by position, like R's ties.method = "first"
+                    "min_rank" => RankMethod::Min,
+                    _ => RankMethod::Dense,
+                };
+                let x = self.sort_key(inner)?;
+                self.windowed(x.rank(RankOptions { method, descending }, None).cast(DataType::Int32))
+            }
             "n_distinct" => self.windowed(self.positional(args, 0)?.n_unique().cast(DataType::Int32)),
             "first" => self.windowed(self.positional(args, 0)?.first()),
             "last" => self.windowed(self.positional(args, 0)?.last()),

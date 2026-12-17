@@ -29,6 +29,7 @@ fn show(e: &Expr) -> String {
         Expr::Dollar { obj, name } => format!("{}${name}", show(obj)),
         Expr::Index { obj, args } => format!("{}[{} args]", show(obj), args.len()),
         Expr::Block(b) => format!("{{{}}}", b.iter().map(show).collect::<Vec<_>>().join("; ")),
+        Expr::Lambda { params, body } => format!("fn({}) {}", params.join(", "), show(body)),
     }
 }
 
@@ -140,8 +141,16 @@ fn dollar_access() {
 }
 
 #[test]
+fn lambdas() {
+    assert_eq!(one("f <- function(x) x + 1"), "(f <- fn(x) (x + 1))");
+    assert_eq!(one("\\(x, y) x * y"), "fn(x, y) (x * y)");
+    assert_eq!(one("across(a, \\(x) mean(x), .names = \"m\")"), "across(a, fn(x) mean(x), .names=\"m\")");
+    assert_eq!(one("function() {\n  1\n}"), "fn() {1}");
+}
+
+#[test]
 fn unported_syntax_is_an_error_not_a_panic() {
-    assert!(parse("f <- function(x) x + 1").is_err());
+    assert!(parse("f <- function(x = 1) x").is_err());
     assert!(parse("x <- (1 + ").is_err());
     assert!(parse("\"unterminated").is_err());
 }
@@ -189,7 +198,7 @@ proptest! {
     #[test]
     fn parser_never_panics_on_token_soup(toks in prop::collection::vec(prop::sample::select(vec![
         "x", "1", "\"s\"", "(", ")", "{", "}", "[", "]", ",", "+", "-", "*", "^", "<-", "=", "|>", "%>%",
-        "%in%", "!", "~", "$", "::", ":", "\n", "f(", "TRUE", "NA", "function",
+        "%in%", "!", "~", "$", "::", ":", "\n", "f(", "TRUE", "NA", "function", "\\",
     ]), 0..25)) {
         let _ = parse(&toks.join(" "));
     }

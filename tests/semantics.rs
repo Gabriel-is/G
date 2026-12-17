@@ -296,3 +296,59 @@ fn arrange_puts_nan_last_like_na() {
     let df = run(&format!("result <- {src} |> group_by(k) |> mutate(m = mean(x, na.rm = TRUE)) |> ungroup() |> arrange(desc(m))"));
     assert_eq!(nums(&df, "k"), vec![Some(3.0), Some(2.0), Some(1.0)]);
 }
+
+#[test]
+fn summarise_by_keeps_first_appearance_order_and_ungroups() {
+    let src = csv("byord", "g,v\nz,1\na,2\nz,3\n");
+    let mut it = Interp::new();
+    it.autoprint = false;
+    it.run(&parse(&format!("result <- {src} |> summarise(t = sum(v), .by = g)")).unwrap()).unwrap();
+    let Value::Frame(f) = it.env.get("result").unwrap() else { panic!() };
+    assert!(f.groups.is_empty());
+    let df = f.lf.clone().collect().unwrap();
+    assert_eq!(strs(&df, "g"), vec![Some("z".into()), Some("a".into())]);
+    assert_eq!(nums(&df, "t"), vec![Some(4.0), Some(2.0)]);
+}
+
+#[test]
+fn by_on_grouped_data_is_an_error() {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    let err = it
+        .run(&parse(&format!("result <- {} |> group_by(g) |> mutate(z = 1, .by = g)", csv("bygr", DATA))).unwrap())
+        .unwrap_err();
+    assert!(err.to_string().contains("grouped"), "{err}");
+}
+
+#[test]
+fn filter_rejects_named_inputs() {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    let err = it.run(&parse(&format!("result <- {} |> filter(x = 1)", csv("fnamed", DATA))).unwrap()).unwrap_err();
+    assert!(err.to_string().contains("named input"), "{err}");
+}
+
+#[test]
+fn across_names_columns_like_dplyr() {
+    let df = run(&format!(
+        "result <- {} |> summarise(across(c(x, y), list(lo = \\(v) min(v, na.rm = TRUE), ~ max(.x, na.rm = TRUE))), across(x, mean, .names = \"avg_{{.col}}\"))",
+        csv("acr", DATA)
+    ));
+    let names: Vec<String> = df.get_column_names().iter().map(|s| s.to_string()).collect();
+    assert_eq!(names, vec!["x_lo", "x_2", "y_lo", "y_2", "avg_x"]);
+}
+
+#[test]
+fn across_skips_grouping_columns() {
+    let df = run(&format!("result <- {} |> group_by(g) |> summarise(across(everything(), \\(v) sum(v, na.rm = TRUE)))", csv("acrg", DATA)));
+    let names: Vec<String> = df.get_column_names().iter().map(|s| s.to_string()).collect();
+    assert_eq!(names, vec!["g", "x", "y"]);
+}
+
+#[test]
+fn ranks_keep_na_and_break_ties_by_position() {
+    let df = run(&format!("result <- {} |> mutate(rn = row_number(k), mr = min_rank(k), dr = dense_rank(desc(k)))", csv("rk", "k\n2\nNA\n1\n2\n")));
+    assert_eq!(nums(&df, "rn"), vec![Some(2.0), None, Some(1.0), Some(3.0)]);
+    assert_eq!(nums(&df, "mr"), vec![Some(2.0), None, Some(1.0), Some(2.0)]);
+    assert_eq!(nums(&df, "dr"), vec![Some(1.0), None, Some(2.0), Some(1.0)]);
+}
