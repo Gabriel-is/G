@@ -10,11 +10,6 @@ error is a FAIL.
 """
 import csv, glob, math, os, subprocess, sys, tempfile, time
 
-G = "target/release/g"
-args = sys.argv[1:]
-if "--g" in args:
-    i = args.index("--g"); G = args[i + 1]; del args[i:i + 2]
-pattern = args[0] if args else "tests/cases/*.R"
 
 def run(cmd):
     t = time.perf_counter()
@@ -54,34 +49,44 @@ def compare(r, g):
                 return f"row {i}, column {r[0][j]}: R {a!r} vs g {b!r}"
     return None
 
-results = []
-with tempfile.TemporaryDirectory() as tmp:
-    for case in sorted(glob.glob(pattern)):
-        name = os.path.basename(case)
-        src = open(case).read()
-        r_out, g_out = os.path.join(tmp, "r.csv"), os.path.join(tmp, "g.csv")
-        r_script, g_script = os.path.join(tmp, "r.R"), os.path.join(tmp, "g.R")
-        open(r_script, "w").write(src + f'\nreadr::write_csv(result, "{r_out}", na = "NA")\n')
-        open(g_script, "w").write(src + f'\nreadr::write_csv(result, "{g_out}", na = "NA")\n')
-        rp, rt = run(["Rscript", r_script])
-        if rp.returncode != 0:
-            results.append((name, "R-ERROR", rp.stderr.strip().splitlines()[-1:], rt, 0)); continue
-        gp, gt = run([G, "--no-fallback", g_script])
-        if gp.returncode == 3:
-            results.append((name, "FALLBACK", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
-        if gp.returncode == 4:
-            results.append((name, "PARSE-GAP", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
-        if gp.returncode != 0:
-            results.append((name, "FAIL", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
-        diff = compare(read(r_out), read(g_out))
-        results.append((name, "FAIL" if diff else "PASS", [diff] if diff else [], rt, gt))
-        for p in (r_out, g_out):
-            if os.path.exists(p): os.remove(p)
+def main():
+    G = "target/release/g"
+    args = sys.argv[1:]
+    if "--g" in args:
+        i = args.index("--g"); G = args[i + 1]; del args[i:i + 2]
+    pattern = args[0] if args else "tests/cases/*.R"
+    results = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for case in sorted(glob.glob(pattern)):
+            name = os.path.basename(case)
+            src = open(case).read()
+            r_out, g_out = os.path.join(tmp, "r.csv"), os.path.join(tmp, "g.csv")
+            r_script, g_script = os.path.join(tmp, "r.R"), os.path.join(tmp, "g.R")
+            open(r_script, "w").write(src + f'\nreadr::write_csv(result, "{r_out}", na = "NA")\n')
+            open(g_script, "w").write(src + f'\nreadr::write_csv(result, "{g_out}", na = "NA")\n')
+            rp, rt = run(["Rscript", r_script])
+            if rp.returncode != 0:
+                results.append((name, "R-ERROR", rp.stderr.strip().splitlines()[-1:], rt, 0)); continue
+            gp, gt = run([G, "--no-fallback", g_script])
+            if gp.returncode == 3:
+                results.append((name, "FALLBACK", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
+            if gp.returncode == 4:
+                results.append((name, "PARSE-GAP", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
+            if gp.returncode != 0:
+                results.append((name, "FAIL", gp.stderr.strip().splitlines()[-1:], rt, gt)); continue
+            diff = compare(read(r_out), read(g_out))
+            results.append((name, "FAIL" if diff else "PASS", [diff] if diff else [], rt, gt))
+            for p in (r_out, g_out):
+                if os.path.exists(p): os.remove(p)
 
-width = max(len(r[0]) for r in results) if results else 10
-for name, status, note, rt, gt in results:
-    speed = f"R {rt*1000:6.0f} ms  g {gt*1000:5.0f} ms" if status == "PASS" else ""
-    print(f"{status:9} {name:{width}}  {speed}  {' '.join(n for n in note if n)}")
-counts = {s: sum(1 for r in results if r[1] == s) for s in ("PASS", "FALLBACK", "PARSE-GAP", "FAIL", "R-ERROR")}
-print("\n" + "  ".join(f"{k}: {v}" for k, v in counts.items()))
-sys.exit(1 if counts["FAIL"] or counts["R-ERROR"] else 0)
+    width = max(len(r[0]) for r in results) if results else 10
+    for name, status, note, rt, gt in results:
+        speed = f"R {rt*1000:6.0f} ms  g {gt*1000:5.0f} ms" if status == "PASS" else ""
+        print(f"{status:9} {name:{width}}  {speed}  {' '.join(n for n in note if n)}")
+    counts = {s: sum(1 for r in results if r[1] == s) for s in ("PASS", "FALLBACK", "PARSE-GAP", "FAIL", "R-ERROR")}
+    print("\n" + "  ".join(f"{k}: {v}" for k, v in counts.items()))
+    sys.exit(1 if counts["FAIL"] or counts["R-ERROR"] else 0)
+
+
+if __name__ == "__main__":
+    main()

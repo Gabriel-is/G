@@ -110,6 +110,16 @@ impl Interp {
                     .map(|(n, _)| col(n.clone()).cast(DataType::Float64))
                     .collect();
                 let lf = if casts.is_empty() { lf } else { lf.with_columns(casts) };
+                // readr guesses types from the first 1000 rows; a text column
+                // that is all NA there is logical in R.
+                let head = lf.clone().limit(1000).collect()?;
+                let all_na: Vec<Expr> = head
+                    .columns()
+                    .iter()
+                    .filter(|c| c.dtype() == &DataType::String && c.null_count() == c.len())
+                    .map(|c| col(c.name().clone()).cast(DataType::Boolean))
+                    .collect();
+                let lf = if all_na.is_empty() { lf } else { lf.with_columns(all_na) };
                 return Ok(Value::Frame(Frame { lf, groups: vec![] }));
             }
             "c" => return concat_values(args.iter().map(|a| self.eval(&a.value)).collect::<Result<Vec<_>>>()?),
@@ -131,7 +141,25 @@ impl Interp {
             "write_csv" | "write.csv" => {
                 let f = self.frame_arg(args)?;
                 let path = self.string_arg(args, 1, "file")?;
-                let mut df = f.lf.collect()?;
+                // readr writes Inf/-Inf as "Inf"/"-Inf" and NaN as NA
+                let schema = f.lf.clone().collect_schema()?;
+                let fmt: Vec<Expr> = schema
+                    .iter()
+                    .filter(|(_, dt)| dt.is_float())
+                    .map(|(n, _)| {
+                        let c = col(n.clone());
+                        when(c.clone().eq(lit(f64::INFINITY)))
+                            .then(lit("Inf"))
+                            .when(c.clone().eq(lit(f64::NEG_INFINITY)))
+                            .then(lit("-Inf"))
+                            .when(c.clone().is_nan())
+                            .then(lit(NULL).cast(DataType::String))
+                            .otherwise(c.cast(DataType::String))
+                            .alias(n.clone())
+                    })
+                    .collect();
+                let lf = if fmt.is_empty() { f.lf } else { f.lf.with_columns(fmt) };
+                let mut df = lf.collect()?;
                 let mut file = std::fs::File::create(&path)?;
                 CsvWriter::new(&mut file).include_header(true).with_null_value("NA".into()).finish(&mut df)?;
                 return Ok(Value::Null);

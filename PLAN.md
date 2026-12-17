@@ -54,6 +54,11 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
 | `ifelse(NA, a, b)` is NA | explicit null branch |
 | `%%` takes the sign of the divisor | `a - b * floor(a / b)` |
 | `NA %in% x` is FALSE | `is_in(...).fill_null(false)` |
+| aggregate of nothing: max -Inf, min Inf, sum 0, mean NaN, median/sd/var NA | `when(count == 0)` fixed values |
+| NaN counts as missing for `is.na`, comparisons, `na.rm` and sort order | `fill_nan(NA)` on numeric operands |
+| readr reads an all-NA column (first 1000 rows) as logical | cast to Boolean on read |
+| logical in arithmetic is 0/1 | arithmetic casts to Float64 |
+| readr writes Inf as `Inf`, NaN as `NA` | write_csv formats floats |
 
 ## Milestones
 
@@ -90,9 +95,12 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
    top 500 CRAN packages by reverse dependencies. The pass rate is the
    headline number, tracked on every build.
 3. **R's own regression tests** (`tests/` in R's source) once M3 lands.
-4. **Fuzzing:** generate random dplyr pipelines over random frames (NAs,
-   empty groups, ties, Unicode), run both, minimize disagreements into new
-   cases.
+4. **Fuzzing** (`harness/fuzz.py`): random dplyr pipelines over random
+   frames (NAs, all-NA columns, ties, halves, Unicode), run under both and
+   diffed. Disagreements are saved as standalone cases and promoted into
+   `tests/cases/fz_*.R` once fixed. CI runs fixed seeds as a gate plus a
+   fresh seed per run. First 1,060 cases found 5 bugs (NaN handling,
+   aggregates of nothing, all-NA columns), all fixed.
 5. **Benchmarks:** the DuckDB/H2O db-benchmark groupby and join queries,
    plus a collection of real analysis scripts; report g vs R vs data.table.
 

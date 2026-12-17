@@ -24,6 +24,32 @@ impl<'a> Mask<'a> {
         args.iter().any(|a| a.name.as_deref() == Some("na.rm") && matches!(a.value, A::Bool(true)))
     }
 
+    /// Best-effort static type check: does this R expression produce numbers?
+    fn is_numeric(&self, e: &A) -> bool {
+        match e {
+            A::Num(_) | A::Int(_) => true,
+            A::Ident(n) => match self.schema.get(n) {
+                Some(dt) => dt.is_primitive_numeric(),
+                None => matches!(self.env.get(n), Some(Value::Num(_))),
+            },
+            A::Unary { op, e } if op == "-" || op == "+" => self.is_numeric(e),
+            A::Binary { op, .. } => ["+", "-", "*", "/", "^", "%%", "%/%"].contains(&op.as_str()),
+            A::Call { f, args } => match f.as_str() {
+                "mean" | "sum" | "min" | "max" | "median" | "sd" | "var" | "n" | "n_distinct" | "abs" | "sqrt" | "exp"
+                | "log" | "round" | "as.numeric" | "as.double" | "as.integer" | "cumsum" | "nchar" => true,
+                "lag" | "lead" | "first" | "last" => args.first().is_some_and(|a| self.is_numeric(&a.value)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// A sort key for arrange(): R sorts NaN with NA (last), Polars as the largest number.
+    pub fn sort_key(&self, e: &A) -> Result<Expr> {
+        let x = self.expr(e)?;
+        Ok(if self.is_numeric(e) { nan_as_na(x) } else { x })
+    }
+
     fn positional(&self, args: &[Arg], i: usize) -> Result<Expr> {
         let a = args.iter().filter(|a| a.name.is_none()).nth(i).ok_or_else(|| anyhow!("missing argument {}", i + 1))?;
         self.expr(&a.value)
@@ -66,11 +92,17 @@ impl<'a> Mask<'a> {
                     // R: NA %in% x is FALSE unless x has NA
                     return Ok(lhs.is_in(lit(s).implode(true), true).fill_null(lit(false)));
                 }
-                let (a, b) = (self.expr(l)?, self.expr(r)?);
+                let (mut a, mut b) = (self.expr(l)?, self.expr(r)?);
+                if ["==", "!=", "<", ">", "<=", ">="].contains(&op.as_str()) && (self.is_numeric(l) || self.is_numeric(r)) {
+                    // R: comparisons with NaN are NA (Polars orders NaN as a value)
+                    a = nan_as_na(a);
+                    b = nan_as_na(b);
+                }
                 match op.as_str() {
-                    "+" => a + b,
-                    "-" => a - b,
-                    "*" => a * b,
+                    // R coerces logical operands to numbers; results are doubles
+                    "+" => a.cast(DataType::Float64) + b.cast(DataType::Float64),
+                    "-" => a.cast(DataType::Float64) - b.cast(DataType::Float64),
+                    "*" => a.cast(DataType::Float64) * b.cast(DataType::Float64),
                     "/" => a.cast(DataType::Float64) / b.cast(DataType::Float64),
                     "^" => a.cast(DataType::Float64).pow(b.cast(DataType::Float64)),
                     "%%" => {
@@ -96,7 +128,14 @@ impl<'a> Mask<'a> {
     }
 
     /// Aggregate honoring R's na.rm: without na.rm=TRUE any NA makes the result NA.
-    fn agg(&self, x: Expr, base: Expr, na_rm: bool) -> Expr {
+    /// Aggregate with R's rules: without na.rm=TRUE any NA makes the result
+    /// NA; with nothing left to aggregate, R returns a fixed value
+    /// (max -Inf, min Inf, sum 0, mean NaN) or NA (median, sd, var).
+    fn agg(&self, x: Expr, base: Expr, na_rm: bool, empty: Option<f64>) -> Expr {
+        let base = match empty {
+            Some(v) => when(x.clone().count().eq(lit(0))).then(lit(v)).otherwise(base),
+            None => base,
+        };
         let e = if na_rm { base } else { when(x.null_count().gt(lit(0))).then(lit(NULL)).otherwise(base) };
         self.windowed(e)
     }
@@ -105,7 +144,22 @@ impl<'a> Mask<'a> {
         let na_rm = self.na_rm(args);
         Ok(match f {
             "mean" | "sum" | "min" | "max" | "median" | "sd" | "var" => {
-                let x = self.positional(args, 0)?;
+                let raw = self.positional(args, 0)?;
+                let text_extreme = (f == "min" || f == "max")
+                    && args.iter().find(|a| a.name.is_none()).is_some_and(|a| match &a.value {
+                        A::Str(_) => true,
+                        A::Ident(n) => self.schema.get(n) == Some(&DataType::String),
+                        _ => false,
+                    });
+                // min/max also work on text (and keep their type); everything else is numeric.
+                // R: na.rm = TRUE drops NaN as well as NA.
+                let x = if text_extreme {
+                    raw
+                } else if na_rm {
+                    nan_as_na(raw)
+                } else {
+                    raw.cast(DataType::Float64)
+                };
                 let base = match f {
                     "mean" => x.clone().mean(),
                     "sum" => x.clone().sum(),
@@ -115,7 +169,16 @@ impl<'a> Mask<'a> {
                     "sd" => x.clone().std(1),
                     _ => x.clone().var(1),
                 };
-                self.agg(x, base, na_rm)
+                let empty = match f {
+                    "mean" => Some(f64::NAN),
+                    "sum" => Some(0.0),
+                    "min" => Some(f64::INFINITY),
+                    "max" => Some(f64::NEG_INFINITY),
+                    _ => None, // median, sd, var: NA
+                };
+                let base = if text_extreme { base } else { base.cast(DataType::Float64) };
+                let empty = if text_extreme { None } else { empty };
+                self.agg(x.clone(), base, na_rm, empty)
             }
             "n" => self.windowed(len().cast(DataType::Int32)),
             "n_distinct" => self.windowed(self.positional(args, 0)?.n_unique().cast(DataType::Int32)),
@@ -124,7 +187,12 @@ impl<'a> Mask<'a> {
             "cumsum" => self.windowed(self.positional(args, 0)?.cum_sum(false)),
             "lag" => self.windowed(self.positional(args, 0)?.shift(lit(1))),
             "lead" => self.windowed(self.positional(args, 0)?.shift(lit(-1))),
-            "is.na" => self.positional(args, 0)?.is_null(),
+            "is.na" => {
+                // R: is.na(NaN) is TRUE
+                let a = args.iter().find(|a| a.name.is_none()).ok_or_else(|| anyhow!("is.na needs an argument"))?;
+                let x = self.expr(&a.value)?;
+                if self.is_numeric(&a.value) { nan_as_na(x).is_null() } else { x.is_null() }
+            }
             "abs" => self.positional(args, 0)?.abs(),
             "sqrt" => self.positional(args, 0)?.cast(DataType::Float64).sqrt(),
             "exp" => self.positional(args, 0)?.cast(DataType::Float64).exp(),
@@ -246,4 +314,9 @@ pub fn r_round(x: f64, digits: i32) -> f64 {
     }
     let (dd, du) = (x - xd, xu - x);
     if dd < du || (dd == du && i10 % 2.0 == 0.0) { xd } else { xu }
+}
+
+/// Turn NaN into NA (null) in a numeric expression.
+fn nan_as_na(e: Expr) -> Expr {
+    e.cast(DataType::Float64).fill_nan(lit(NULL))
 }

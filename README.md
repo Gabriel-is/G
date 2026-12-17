@@ -24,7 +24,7 @@ n n_distinct first last cumsum lag lead is.na abs sqrt exp log round
 as.numeric as.integer as.character toupper tolower nchar paste paste0
 ifelse if_else case_when %in%`; `|>` and `%>%`.
 
-Differential tests vs GNU R + dplyr 1.1.4: 10 cases, 9 native PASS, 1
+Differential tests vs GNU R + dplyr 1.1.4: 15 cases, 14 native PASS, 1
 FALLBACK (user-defined function), 0 FAIL.
 
 Benchmark (`bench/groupby.R`: filter, group by 2 keys, 3 aggregates, sort,

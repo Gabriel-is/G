@@ -235,3 +235,64 @@ fn round_matches_r_on_binary_edge_cases() {
     assert_eq!(r(2.675, 2), 2.67);
     assert_eq!(r(123.456, -1), 120.0);
 }
+
+#[test]
+fn aggregates_of_nothing_match_r() {
+    // R: max -Inf, min Inf, sum 0, mean NaN, median/sd/var NA (after na.rm drops everything)
+    let df = run(&format!(
+        "result <- {} |> summarise(mx = max(y, na.rm = TRUE), mn = min(y, na.rm = TRUE), s = sum(y, na.rm = TRUE), m = mean(y, na.rm = TRUE), md = median(y, na.rm = TRUE), sd = sd(y, na.rm = TRUE))",
+        csv("empty", "y\nNA\nNA\n")
+    ));
+    assert_eq!(nums(&df, "mx"), vec![Some(f64::NEG_INFINITY)]);
+    assert_eq!(nums(&df, "mn"), vec![Some(f64::INFINITY)]);
+    assert_eq!(nums(&df, "s"), vec![Some(0.0)]);
+    assert!(nums(&df, "m")[0].unwrap().is_nan());
+    assert_eq!(nums(&df, "md"), vec![None]);
+    assert_eq!(nums(&df, "sd"), vec![None]);
+}
+
+#[test]
+fn sd_of_one_value_is_na() {
+    let df = run(&format!("result <- {} |> summarise(s = sd(x))", csv("sd1", "x\n5\n")));
+    assert_eq!(nums(&df, "s"), vec![None]);
+}
+
+#[test]
+fn all_na_column_is_logical_and_arithmetic_gives_na() {
+    let df = run(&format!("result <- {} |> mutate(z = b + 1)", csv("allna", "a,b\n1,NA\n2,NA\n")));
+    assert_eq!(df.column("b").unwrap().dtype(), &DataType::Boolean);
+    assert_eq!(nums(&df, "z"), vec![None, None]);
+}
+
+#[test]
+fn logical_arithmetic_coerces_to_numbers() {
+    let df = run(&format!("result <- {} |> mutate(t = (a > 1) + 1)", csv("lgl", "a\n1\n2\n")));
+    assert_eq!(nums(&df, "t"), vec![Some(1.0), Some(2.0)]);
+}
+
+#[test]
+fn nan_counts_as_missing() {
+    // mean of nothing is NaN; R treats NaN as NA for is.na, comparisons and na.rm
+    let src = csv("nan", "g,x,y\na,NA,1\na,NA,2\nb,1,3\n");
+    let df = run(&format!(
+        "result <- {src} |> group_by(g) |> mutate(m = mean(x, na.rm = TRUE), d = y - m) |> ungroup() |> mutate(isna = is.na(d), neg = d < 0)"
+    ));
+    assert_eq!(bools(&df, "isna"), vec![Some(true), Some(true), Some(false)]);
+    assert_eq!(bools(&df, "neg"), vec![None, None, Some(false)]);
+    let df = run(&format!("result <- {src} |> group_by(g) |> mutate(m = mean(x, na.rm = TRUE)) |> ungroup() |> summarise(s = sum(m, na.rm = TRUE))"));
+    assert_eq!(nums(&df, "s"), vec![Some(1.0)]);
+}
+
+#[test]
+fn min_max_work_on_text() {
+    let df = run(&format!("result <- {} |> summarise(lo = min(s), hi = max(s))", csv("txt", "s\nb\nA\nc\n")));
+    assert_eq!(strs(&df, "lo"), vec![Some("A".into())]);
+    assert_eq!(strs(&df, "hi"), vec![Some("c".into())]);
+}
+
+#[test]
+fn arrange_puts_nan_last_like_na() {
+    let src = csv("nansort", "k,x\n1,NA\n2,5\n3,7\n");
+    let df = run(&format!("result <- {src} |> group_by(k) |> mutate(m = mean(x, na.rm = TRUE)) |> ungroup() |> arrange(desc(m))"));
+    assert_eq!(nums(&df, "k"), vec![Some(3.0), Some(2.0), Some(1.0)]);
+}

@@ -153,11 +153,11 @@ impl Interp {
                     match &a.value {
                         A::Call { f, args } if f == "desc" => {
                             let a = args.first().ok_or_else(|| anyhow!("desc() needs an argument"))?;
-                            by.push(mask.expr(&a.value)?);
+                            by.push(mask.sort_key(&a.value)?);
                             desc.push(true);
                         }
                         v => {
-                            by.push(mask.expr(v)?);
+                            by.push(mask.sort_key(v)?);
                             desc.push(false);
                         }
                     }

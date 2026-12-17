@@ -57,6 +57,24 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Fuzz (fixed seeds, a gate)
+        run: |
+          for seed in 1 2 3; do python3 harness/fuzz.py --seed $seed --cases 60; done
+
+      - name: Fuzz (fresh seed, report only)
+        continue-on-error: true
+        run: |
+          python3 harness/fuzz.py --seed ${{ github.run_number }} --cases 100 | tee fuzz.txt
+          { echo "## Fuzz, seed ${{ github.run_number }}"; echo '```'; tail -20 fuzz.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload fuzz failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failures
+          path: fuzz-out/
+          if-no-files-found: ignore
+
       - name: Benchmark (tracked number, not a gate)
         run: |
           python3 bench/make_data.py
