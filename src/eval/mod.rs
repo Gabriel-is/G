@@ -17,6 +17,7 @@ mod join;
 mod mask;
 mod select;
 mod slice;
+mod tidyr;
 mod value;
 mod verbs;
 
@@ -164,6 +165,9 @@ impl Interp {
             return Ok(v);
         }
         if let Some(v) = self.slice(f, args)? {
+            return Ok(v);
+        }
+        if let Some(v) = self.tidyr(f, args)? {
             return Ok(v);
         }
         if let Some(v) = self.verb(f, args)? {
