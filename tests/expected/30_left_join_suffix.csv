@@ -1,0 +1,13 @@
+order_id,customer,region.x,tier,region.y
+1,ann,north,gold,north
+2,bob,south,silver,south
+3,ann,north,gold,north
+4,cat,east,gold,east
+5,bob,south,silver,south
+6,dan,NA,NA,NA
+7,cat,east,gold,east
+8,ann,north,gold,north
+9,eve,west,NA,NA
+10,bob,south,silver,south
+11,cat,east,gold,east
+12,dan,NA,NA,NA

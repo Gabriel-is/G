@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 pub use crate::error::NotPorted;
 
+mod join;
 mod mask;
 mod select;
 mod value;
@@ -157,6 +158,9 @@ impl Interp {
                 return Ok(Value::Num(vec![Some(n as f64)]));
             }
             _ => {}
+        }
+        if let Some(v) = self.join(f, args)? {
+            return Ok(v);
         }
         if let Some(v) = self.verb(f, args)? {
             return Ok(v);
