@@ -127,15 +127,38 @@ impl Interp {
                     match (&a.name, &a.value) {
                         (Some(n), _) if n.starts_with('.') => not_ported!("group_by option {n}"),
                         (None, A::Ident(n)) | (None, A::Str(n)) => groups.push(n.clone()),
-                        _ => not_ported!("group_by on computed expressions"),
+                        (None, _) => not_ported!("group_by on unnamed computed expressions"),
+                        (Some(_), _) => {}
                     }
                 }
-                Frame { lf: fr.lf, groups }
+                // group_by(name = expr): computed like mutate (with the current groups)
+                let mut lf = fr.lf;
+                let mut groups2 = Vec::new();
+                for a in rest {
+                    match (&a.name, &a.value) {
+                        (None, A::Ident(n)) | (None, A::Str(n)) => groups2.push(n.clone()),
+                        (Some(n), e) => {
+                            let ex = {
+                                let mask = Mask { schema: &schema, env: &self.env, over: window.clone() };
+                                mask.expr(e)?
+                            };
+                            lf = lf.with_columns([ex.alias(n.as_str())]);
+                            schema = lf.collect_schema()?;
+                            groups2.push(n.clone());
+                        }
+                        _ => {}
+                    }
+                }
+                let _ = groups;
+                Frame { lf, groups: groups2 }
             }
             "ungroup" => Frame { lf: fr.lf, groups: vec![] },
             "summarise" | "summarize" => {
                 let mut groups_opt = None;
-                let mut aggs = Vec::new();
+                // Stage 1 (per-group aggregates) and stage 2 (expressions over the
+                // summary row: earlier summaries, group keys, constants).
+                let mut aggs: Vec<Expr> = Vec::new();
+                let mut post: Vec<(String, A)> = Vec::new();
                 let mut names: Vec<String> = Vec::new();
                 {
                     let mask = Mask { schema: &schema, env: &self.env, over: None };
@@ -152,40 +175,68 @@ impl Interp {
                             Some(n) if n == ".groups" => groups_opt = Some(lit_string(&a.value)?),
                             Some(n) if n.starts_with('.') => not_ported!("summarise option {n}"),
                             Some(n) => {
-                                if names.iter().any(|x| expr_mentions(&a.value, x)) {
-                                    not_ported!("summarise expressions that refer to earlier summaries");
+                                let uses_earlier = names.iter().any(|x| expr_mentions(&a.value, x));
+                                let data_cols: Vec<String> = idents(&a.value)
+                                    .into_iter()
+                                    .filter(|i| schema.contains(i) && !names.contains(i)) // group keys are per-row vectors here too
+                                    .collect();
+                                if uses_earlier || (!contains_agg(&a.value) && data_cols.is_empty()) {
+                                    if !data_cols.is_empty() {
+                                        not_ported!("summarise expressions mixing earlier summaries with data columns");
+                                    }
+                                    post.push((n.clone(), a.value.clone()));
+                                } else if !contains_agg(&a.value) {
+                                    not_ported!("summarise expressions that return more than one row per group");
+                                } else {
+                                    aggs.push(mask.expr(&a.value)?.alias(n.as_str()));
                                 }
-                                aggs.push(mask.expr(&a.value)?.alias(n.as_str()));
-                                names.push(n.clone());
+                                if !names.contains(n) {
+                                    names.push(n.clone());
+                                }
                             }
                             None => not_ported!("unnamed summarise expressions"),
                         }
                     }
                 }
-                if fr.groups.is_empty() {
-                    Frame { lf: fr.lf.select(aggs), groups: vec![] }
+                let keys: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
+                let (lf, groups) = if fr.groups.is_empty() {
+                    let lf = if aggs.is_empty() { fr.lf.select([len().alias("__g_one")]) } else { fr.lf.select(aggs) };
+                    (lf, vec![])
                 } else if by_mode {
                     if groups_opt.is_some() {
                         bail!("Can't supply both `.by` and `.groups`.");
                     }
                     // summarise(.by =) keeps groups in order of first appearance, unsorted
-                    let keys: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
-                    Frame { lf: fr.lf.group_by_stable(keys).agg(aggs), groups: vec![] }
+                    (fr.lf.group_by_stable(keys.clone()).agg(aggs), vec![])
                 } else {
-                    let keys: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
                     let lf = fr
                         .lf
                         .group_by(keys.clone())
                         .agg(aggs)
-                        .sort_by_exprs(keys, SortMultipleOptions::default().with_nulls_last(true).with_maintain_order(true));
+                        .sort_by_exprs(keys.clone(), SortMultipleOptions::default().with_nulls_last(true).with_maintain_order(true));
                     let groups = match groups_opt.as_deref() {
                         None | Some("drop_last") => fr.groups[..fr.groups.len().saturating_sub(1)].to_vec(),
                         Some("drop") => vec![],
                         Some("keep") => fr.groups.clone(),
                         Some(o) => not_ported!(".groups = \"{o}\""),
                     };
-                    Frame { lf, groups }
+                    (lf, groups)
+                };
+                // Stage 2, in argument order, each seeing the ones before it.
+                let mut lf = lf;
+                let window = if fr.groups.is_empty() { None } else { Some(keys.clone()) };
+                for (n, e) in &post {
+                    let sch = lf.collect_schema()?;
+                    let expr = {
+                        let mask = Mask { schema: &sch, env: &self.env, over: window.clone() };
+                        mask.expr(e)?
+                    };
+                    lf = lf.with_columns([expr.alias(n.as_str())]);
                 }
+                // dplyr column order: group keys, then summaries in argument order
+                let mut order: Vec<Expr> = keys;
+                order.extend(names.iter().map(|n| col(n.as_str())));
+                Frame { lf: lf.select(order), groups }
             }
             "arrange" => {
                 let mask = Mask { schema: &schema, env: &self.env, over: None };
@@ -294,5 +345,35 @@ fn lit_string(e: &A) -> Result<String> {
     match e {
         A::Str(s) => Ok(s.clone()),
         _ => bail!("expected a string literal"),
+    }
+}
+
+/// Identifiers an expression refers to (outside lambdas).
+fn idents(e: &A) -> Vec<String> {
+    let mut out = Vec::new();
+    fn walk(e: &A, out: &mut Vec<String>) {
+        match e {
+            A::Ident(n) => out.push(n.clone()),
+            A::Call { args, .. } => args.iter().for_each(|a| walk(&a.value, out)),
+            A::Binary { l, r, .. } => {
+                walk(l, out);
+                walk(r, out)
+            }
+            A::Unary { e, .. } => walk(e, out),
+            _ => {}
+        }
+    }
+    walk(e, &mut out);
+    out
+}
+
+/// Does the expression call an aggregate (one value per group)?
+fn contains_agg(e: &A) -> bool {
+    const AGG: &[&str] = &["mean", "sum", "min", "max", "median", "sd", "var", "n", "n_distinct", "first", "last"];
+    match e {
+        A::Call { f, args } => AGG.contains(&f.as_str()) || args.iter().any(|a| contains_agg(&a.value)),
+        A::Binary { l, r, .. } => contains_agg(l) || contains_agg(r),
+        A::Unary { e, .. } => contains_agg(e),
+        _ => false,
     }
 }

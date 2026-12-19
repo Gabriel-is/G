@@ -352,3 +352,32 @@ fn ranks_keep_na_and_break_ties_by_position() {
     assert_eq!(nums(&df, "mr"), vec![Some(2.0), None, Some(1.0), Some(2.0)]);
     assert_eq!(nums(&df, "dr"), vec![Some(1.0), None, Some(2.0), Some(1.0)]);
 }
+
+#[test]
+fn summaries_can_use_earlier_summaries() {
+    let df = run(&format!(
+        "result <- {} |> group_by(g) |> summarise(t = sum(x, na.rm = TRUE), k = n(), avg = t / k, top = max(avg), tag = paste(k, \"rows\"))",
+        csv("chain", DATA)
+    ));
+    let names: Vec<String> = df.get_column_names().iter().map(|s| s.to_string()).collect();
+    assert_eq!(names, vec!["g", "t", "k", "avg", "top", "tag"]);
+    assert_eq!(nums(&df, "avg"), vec![Some(1.5), Some(1.5), Some(5.0)]);
+    assert_eq!(nums(&df, "top"), nums(&df, "avg"), "max() of a per-group summary is that summary");
+    assert_eq!(strs(&df, "tag")[0], Some("2 rows".into()));
+}
+
+#[test]
+fn summarise_expression_without_aggregate_falls_back() {
+    // R returns one row per input row here (deprecated); g leaves it to R
+    let mut it = Interp::new();
+    it.autoprint = false;
+    let err = it.run(&parse(&format!("result <- {} |> group_by(g) |> summarise(z = x + 1)", csv("multi", DATA))).unwrap()).unwrap_err();
+    assert!(err.downcast_ref::<g::eval::NotPorted>().is_some(), "{err}");
+}
+
+#[test]
+fn group_by_computed_column() {
+    let df = run(&format!("result <- {} |> group_by(big = x > 2) |> summarise(n = n())", csv("gbc", DATA)));
+    assert_eq!(bools(&df, "big"), vec![Some(false), Some(true), None]);
+    assert_eq!(nums(&df, "n"), vec![Some(2.0), Some(2.0), Some(1.0)]);
+}

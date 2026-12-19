@@ -94,7 +94,7 @@ class Pipe:
 
     def step(self):
         kinds = ["filter", "mutate", "arrange", "summarise", "count", "distinct", "select", "gmutate", "gfilter",
-                 "bysum", "bymutate", "rank", "across_m", "across_s"]
+                 "bysum", "bymutate", "rank", "across_m", "across_s", "chain", "gbexpr"]
         if not self.num:
             kinds = ["arrange", "distinct"] if self.chr else ["arrange"]
         kind = rng.choice(kinds)
@@ -180,6 +180,22 @@ class Pipe:
                     names.append(c)
             self.chr, self.num = [key], names
             return f"group_by({key}) |> summarise(across(c({', '.join(cols)}), {fns}), .groups = \"drop\")"
+        if kind == "chain" and self.chr:
+            keys = rng.sample(self.chr, k=rng.randint(1, len(self.chr)))
+            a, b, c = self.fresh(), self.fresh(), self.fresh()
+            col = rng.choice(self.num)
+            body = (f"{a} = sum({col}, na.rm = TRUE), {b} = n(), "
+                    f"{c} = {rng.choice([f'{a} / {b}', f'round({a} * 2, 1)', f'{b} - 1', f'ifelse({b} > 1, {a}, 0)'])}")
+            self.chr, self.num = keys, [a, b, c]
+            return f"group_by({', '.join(keys)}) |> summarise({body}, .groups = \"drop\")"
+        if kind == "gbexpr" and self.num:
+            v = self.fresh()
+            col = rng.choice(self.num)
+            a = self.fresh()
+            self.chr, self.num = [], [a]
+            # computed key is numeric/logical; keep only the summary afterwards
+            return (f"group_by({v} = {rng.choice([f'{col} > 0', f'{col} %/% 10'])}) |> "
+                    f"summarise({a} = n(), .groups = \"drop\") |> select({a})")
         return f"filter({self.cond()})" if self.num else "arrange(" + self.chr[0] + ")"
 
 def gen_pipeline():

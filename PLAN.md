@@ -73,7 +73,8 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
 - **M1 — everyday dplyr (in progress):** done: `.by =` (filter, mutate,
   summarise), `across()` (tidyselect incl. `where()`, functions, `\(x)`
   lambdas, `~ .x` formulas, `list()` of functions, `.names`),
-  `row_number()`, `min_rank()`, `dense_rank()`. To do: joins (`left_join`,
+  `row_number()`, `min_rank()`, `dense_rank()`, summaries that use earlier
+  summaries, `group_by(name = expr)`. To do: joins (`left_join`,
   `inner_join`, `anti_join`…), `slice_*`, `n()` in more places,
   summaries that reference earlier summaries, `group_by` on expressions,
   factors as Categorical, Dates/POSIXct, `lubridate` basics.
