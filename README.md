@@ -24,7 +24,7 @@ n n_distinct first last cumsum lag lead is.na abs sqrt exp log round
 as.numeric as.integer as.character toupper tolower nchar paste paste0
 ifelse if_else case_when %in%`; `|>` and `%>%`.
 
-Differential tests vs GNU R + dplyr 1.1.4: 9 cases, 8 native PASS, 1
+Differential tests vs GNU R + dplyr 1.1.4: 10 cases, 9 native PASS, 1
 FALLBACK (user-defined function), 0 FAIL.
 
 Benchmark (`bench/groupby.R`: filter, group by 2 keys, 3 aggregates, sort,
@@ -33,8 +33,13 @@ GNU R + dplyr 4.1 s, g 0.67 s, identical output.
 
 ## Testing
 
+CI (GitHub Actions, ubuntu-latest) runs unit tests, the differential suite
+against pinned R 4.3.3 / dplyr 1.1.4 / readr 2.1.5, and the benchmark on
+every PR into main.
+
 ```bash
-python3 harness/difftest.py            # all cases; needs Rscript + dplyr + readr
+cargo test --release                   # unit tests: parser, R semantics, proptest
+python3 harness/difftest.py            # differential vs GNU R; needs Rscript + dplyr + readr
 python3 bench/make_data.py && ./target/release/g bench/groupby.R
 ```
 

@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # The R oracle. Bump these deliberately, never implicitly.
+  R_VERSION: "4.3.3"
+  DPLYR_VERSION: "1.1.4"
+  READR_VERSION: "2.1.5"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ env.R_VERSION }}
+          use-public-rspm: true
+
+      - name: Install pinned R packages
+        run: |
+          Rscript -e 'install.packages("remotes")'
+          Rscript -e 'remotes::install_version("dplyr", version = Sys.getenv("DPLYR_VERSION"), upgrade = "never")'
+          Rscript -e 'remotes::install_version("readr", version = Sys.getenv("READR_VERSION"), upgrade = "never")'
+          Rscript -e 'cat("dplyr", as.character(packageVersion("dplyr")), "readr", as.character(packageVersion("readr")), "\n")'
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Unit tests
+        run: cargo test --release --locked
+
+      - name: Differential tests vs GNU R
+        run: |
+          set -o pipefail
+          python3 harness/difftest.py | tee difftest.txt
+          {
+            echo "## Differential tests vs GNU R ${R_VERSION} + dplyr ${DPLYR_VERSION}"
+            echo '```'
+            cat difftest.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Benchmark (tracked number, not a gate)
+        run: |
+          python3 bench/make_data.py
+          start=$(date +%s.%N); Rscript bench/groupby.R >/dev/null 2>&1; r_s=$(echo "$(date +%s.%N) - $start" | bc)
+          mv bench/out.csv bench/r_out.csv
+          start=$(date +%s.%N); ./target/release/g bench/groupby.R >/dev/null 2>&1; g_s=$(echo "$(date +%s.%N) - $start" | bc)
+          same=$(python3 bench/compare.py bench/r_out.csv bench/out.csv || true)
+          {
+            echo "## Benchmark: bench/groupby.R (3M rows)"
+            echo "| engine | seconds |"
+            echo "|---|---|"
+            echo "| GNU R + dplyr | ${r_s} |"
+            echo "| g | ${g_s} |"
+            echo ""
+            echo "Output: ${same}"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -697,8 +697,14 @@ impl<'a> Mask<'a> {
                     Some(_) => not_ported!("round with computed digits"),
                     None => 0,
                 };
-                // R rounds half to even (IEC 60559)
-                x.cast(DataType::Float64).round(digits, RoundMode::HalfToEven)
+                let d = digits as i32;
+                x.cast(DataType::Float64).map(
+                    move |c| {
+                        let out: Float64Chunked = c.f64()?.apply_values(|v| r_round(v, d));
+                        Ok(out.into_column())
+                    },
+                    |_, f| Ok(Field::new(f.name().clone(), DataType::Float64)),
+                )
             }
             "as.numeric" | "as.double" => self.positional(args, 0)?.cast(DataType::Float64),
             "as.integer" => self.positional(args, 0)?.cast(DataType::Int32),
@@ -907,4 +913,35 @@ pub fn print_value(v: &Value) -> Result<()> {
         other => println!("[1] {}", fmt_plain(other)),
     }
     Ok(())
+}
+
+/// R 4.x `round(x, digits)` (src/nmath/fround.c): take the two candidates
+/// either side of x, as doubles, and return the one nearer to x; exact ties
+/// go to the even one. So round(2.675, 2) is 2.67 and round(0.505, 2) is 0.5.
+pub fn r_round(x: f64, digits: i32) -> f64 {
+    if !x.is_finite() || digits > 308 {
+        return x;
+    }
+    if x < 0.0 {
+        return -r_round(-x, digits);
+    }
+    let (xd, xu, i10) = if digits >= 0 {
+        let p10 = 10f64.powi(digits);
+        let x10 = p10 * x;
+        if !x10.is_finite() {
+            return x;
+        }
+        let i10 = x10.floor();
+        (i10 / p10, x10.ceil() / p10, i10)
+    } else {
+        let p10 = 10f64.powi(-digits);
+        let x10 = x / p10;
+        let i10 = x10.floor();
+        (i10 * p10, x10.ceil() * p10, i10)
+    };
+    if xd == xu {
+        return xd;
+    }
+    let (dd, du) = (x - xd, xu - x);
+    if dd < du || (dd == du && i10 % 2.0 == 0.0) { xd } else { xu }
 }

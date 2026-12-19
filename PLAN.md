@@ -47,7 +47,7 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
 | grouped `mutate`/`filter` aggregates per group | aggregates become `.over(groups)` windows |
 | `summarise` sorts by group keys, drops last group | group_by + stable sort, groups trimmed |
 | `arrange` puts NA last both ways, stable, C locale | `nulls_last`, `maintain_order` |
-| `round()` rounds half to even | `RoundMode::HalfToEven` |
+| `round()` picks the nearer double candidate, exact ties to even (R 4 `fround.c`) | `r_round` port |
 | `ifelse(NA, a, b)` is NA | explicit null branch |
 | `%%` takes the sign of the divisor | `a - b * floor(a / b)` |
 | `NA %in% x` is FALSE | `is_in(...).fill_null(false)` |

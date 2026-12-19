@@ -117,8 +117,11 @@ pub fn lex(src: &str) -> Result<Vec<Tok>> {
             '%' => {
                 let st = i;
                 i += 1;
-                while i < chars.len() && chars[i] != '%' {
+                while i < chars.len() && chars[i] != '%' && chars[i] != '\n' {
                     i += 1
+                }
+                if i >= chars.len() || chars[i] != '%' {
+                    bail!("unterminated %operator%");
                 }
                 i += 1;
                 let op: String = chars[st..i].iter().collect();
