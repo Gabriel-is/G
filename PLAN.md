@@ -76,7 +76,6 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
   `row_number()`, `min_rank()`, `dense_rank()`, summaries that use earlier
   summaries, `group_by(name = expr)`. To do: joins (`left_join`,
   `inner_join`, `anti_join`…), `slice_*`, `n()` in more places,
-  summaries that reference earlier summaries, `group_by` on expressions,
   factors as Categorical, Dates/POSIXct, `lubridate` basics.
 - **M2 — tidyr + readr + stringr:** `pivot_longer/wider`, `separate`,
   `unnest`, full `read_csv` col_types, stringr's common verbs (regex
