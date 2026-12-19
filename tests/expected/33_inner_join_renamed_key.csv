@@ -1,0 +1,9 @@
+order_id,region,manager
+1,north,kim
+2,south,lee
+2,south,lou
+3,north,kim
+4,east,max
+5,south,lee
+5,south,lou
+6,NA,nobody
