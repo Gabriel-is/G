@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Time bench scripts under g and (when installed) GNU R.
+"""Time bench scripts under g, GNU R + dplyr, and (when installed) the fast
+alternatives: data.table, Polars (Python) and DuckDB (Python). Each
+alternative is a hand-written equivalent in bench/others/<stem>.<engine>.*
 
 Usage: python3 bench/run.py [--runs 5] [--g target/release/g] [script.R ...]
 
@@ -20,6 +22,9 @@ if "--g" in args:
 scripts = args or ["bench/groupby.R", "bench/join.R"]
 have_r = shutil.which("Rscript") is not None
 
+def importable(mod):
+    return subprocess.run([sys.executable, "-c", f"import {mod}"], capture_output=True).returncode == 0
+
 def time_runs(cmd):
     out = []
     for i in range(runs + 1):
@@ -34,20 +39,32 @@ def time_runs(cmd):
 
 print(f"machine: {platform.machine()} {platform.system()} {platform.release()}, {os.cpu_count()} cpus")
 print(f"runs per engine: {runs} (+1 warm-up), end to end incl. CSV read/write\n")
-print(f"{'script':18} {'engine':6} {'median s':>9} {'min s':>7}  output")
+print(f"{'script':18} {'engine':10} {'median s':>9} {'min s':>7}  output vs dplyr")
 for s in scripts:
     rows = []
     if have_r:
         rt = time_runs(["Rscript", s])
         os.replace("bench/out.csv", "bench/r_out.csv")
-        rows.append(("R", rt))
-    gt = time_runs([G, "--no-fallback", s])
-    rows.append(("g", gt))
-    same = "n/a (no GNU R)"
-    if have_r:
+        rows.append(("dplyr", rt))
+    def check():
+        if not have_r:
+            return "n/a (no GNU R)"
         p = subprocess.run([sys.executable, "bench/compare.py", "bench/r_out.csv", "bench/out.csv"], capture_output=True, text=True)
-        same = p.stdout.strip()
-    for eng, t in rows:
-        print(f"{os.path.basename(s):18} {eng:6} {statistics.median(t):9.3f} {min(t):7.3f}  {same if eng == 'g' else ''}")
+        return p.stdout.strip()
+    gt = time_runs([G, "--no-fallback", s])
+    rows.append(("g", gt, check()))
+    stem = os.path.basename(s)[:-2]
+    others = {
+        "data.table": (["Rscript", f"bench/others/{stem}.datatable.R"], have_r),
+        "polars-py": ([sys.executable, f"bench/others/{stem}.polars.py"], importable("polars")),
+        "duckdb-py": ([sys.executable, f"bench/others/{stem}.duckdb.py"], importable("duckdb")),
+    }
+    for eng, (cmd, ok) in others.items():
+        if ok and os.path.exists(cmd[1]):
+            t = time_runs(cmd)
+            rows.append((eng, t, check()))
+    for eng, t, *same in rows:
+        print(f"{os.path.basename(s):18} {eng:10} {statistics.median(t):9.3f} {min(t):7.3f}  {same[0] if same else ''}")
     if have_r:
-        print(f"{'':18} speedup (median R / median g): {statistics.median(rows[0][1]) / statistics.median(gt):.1f}x")
+        base = statistics.median(rows[0][1])
+        print(f"{'':18} vs dplyr: " + "  ".join(f"{eng} {base / statistics.median(t):.1f}x" for eng, t, *_ in rows[1:]))

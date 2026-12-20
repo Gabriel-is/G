@@ -1,0 +1,10 @@
+import polars as pl
+facts = pl.scan_csv("bench/facts.csv")
+dims = pl.scan_csv("bench/dims.csv")
+(facts.join(dims, on="key", how="left")
+   .filter(pl.col("grp").is_not_null())
+   .group_by("grp")
+   .agg(n=pl.len(), total=(pl.col("v") * pl.col("w")).sum())
+   .sort("grp")
+   .collect()
+   .write_csv("bench/out.csv"))

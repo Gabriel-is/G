@@ -30,7 +30,7 @@ FALLBACK (user-defined function), 0 FAIL.
 
 Benchmark (`bench/groupby.R`: filter, group by 2 keys, 3 aggregates, sort,
 3M rows, 2 CPU cores, end to end including CSV read and write):
-GNU R + dplyr 4.1 s, g 0.67 s, identical output.
+GNU R + dplyr 4.1 s, g 0.67 s, identical output. Against data.table, DuckDB and Polars see bench/README.md.
 
 ## Testing
 

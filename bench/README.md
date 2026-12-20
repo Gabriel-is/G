@@ -64,3 +64,23 @@ done.
 GNU R wasn't installed on that machine, so these are g-only numbers and
 make no speedup claim. The M0 number in the top-level README (4.1 s vs
 0.67 s on 2 cores) is the last measured R comparison.
+
+## Against the fast alternatives
+
+`bench/others/` holds hand-written equivalents of each script for
+data.table (R), Polars (Python) and DuckDB (Python). `run.py` times them
+the same way (end to end, CSV in and out) and checks each output against
+dplyr's.
+
+First run (x86_64 Linux, 2 CPUs, 3 timed runs each, median seconds):
+
+| script | dplyr | data.table | **g** | DuckDB-py | Polars-py |
+|---|---|---|---|---|---|
+| groupby.R (3M rows) | 3.73 | 1.00 | **0.65** | 0.58 | 0.52 |
+| join.R (2M x 100k) | 1.93 | 0.69 | **0.38** | 0.37 | 0.31 |
+
+All outputs identical to dplyr's. g runs the unmodified dplyr script;
+the others are rewritten by hand in their own APIs. The gap to Polars-py
+(~20%) is g's own overhead around the same engine: integer-to-double casts
+on read, the readr-style type guess on the first 1000 rows, and float
+formatting on write. Closing it is a tracked perf bite.
