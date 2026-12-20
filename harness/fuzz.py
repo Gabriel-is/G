@@ -9,7 +9,7 @@ case (script + CSV) that can be promoted into tests/cases/. Cases where g
 says "not ported" (exit 3/4) are counted, not reported. Exit code is 1 if
 any case FAILs.
 """
-import argparse, csv, os, random, subprocess, sys, tempfile
+import argparse, csv, datetime, os, random, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(__file__))
 from difftest import compare, read  # noqa: E402
@@ -28,7 +28,7 @@ def gen_data(path):
     n = rng.choice([1, 2, 3, 5, 8, 13, 30])
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["g1", "g2", "n1", "n2", "n3"])
+        w.writerow(["g1", "g2", "n1", "n2", "n3", "dt"])
         for i in range(n):
             def num(kind):
                 if rng.random() < 0.15:
@@ -44,12 +44,14 @@ def gen_data(path):
                 num(rng.choice(["half", "tie", "real"])),
                 num("tie"),
                 num("real"),
+                "NA" if rng.random() < 0.1 else (datetime.date(2023, 12, 25) + datetime.timedelta(days=rng.randint(0, 90))).isoformat(),
             ])
 
 class Pipe:
     def __init__(self):
         self.num = ["n1", "n2", "n3"]
         self.chr = ["g1", "g2"]
+        self.dts = ["dt"]
         self.grouped = []
         self.k = 0
 
@@ -94,7 +96,8 @@ class Pipe:
 
     def step(self):
         kinds = ["filter", "mutate", "arrange", "summarise", "count", "distinct", "select", "gmutate", "gfilter",
-                 "bysum", "bymutate", "rank", "across_m", "across_s", "chain", "gbexpr"]
+                 "bysum", "bymutate", "rank", "across_m", "across_s", "chain", "gbexpr",
+                 "dfilter", "dparts", "ddiff", "dsum"]
         if not self.num:
             kinds = ["arrange", "distinct"] if self.chr else ["arrange"]
         kind = rng.choice(kinds)
@@ -106,7 +109,7 @@ class Pipe:
             self.num.append(v)
             return f"mutate({v} = {e})"
         if kind == "arrange":
-            cols = rng.sample(self.num + self.chr, k=min(len(self.num + self.chr), rng.randint(1, 2)))
+            cols = rng.sample(self.num + self.chr + self.dts, k=min(len(self.num + self.chr + self.dts), rng.randint(1, 2)))
             return "arrange(" + ", ".join(f"desc({c})" if rng.random() < 0.4 else c for c in cols) + ")"
         if kind == "summarise" and self.chr:
             keys = rng.sample(self.chr, k=rng.randint(1, len(self.chr)))
@@ -114,20 +117,24 @@ class Pipe:
             for _ in range(rng.randint(1, 3)):
                 aggs[self.fresh()] = self.agg()
             self.chr, self.num = keys, list(aggs)
+            self.dts = []
             body = ", ".join(f"{k} = {v}" for k, v in aggs.items())
             return f"group_by({', '.join(keys)}) |> summarise({body}, .groups = \"drop\")"
         if kind == "count" and self.chr:
             keys = rng.sample(self.chr, k=rng.randint(1, len(self.chr)))
             self.chr, self.num = keys, ["n"]
+            self.dts = []
             return f"count({', '.join(keys)})"
         if kind == "distinct" and self.chr:
             keys = rng.sample(self.chr, k=rng.randint(1, len(self.chr)))
             self.chr, self.num = keys, []
+            self.dts = []
             return f"distinct({', '.join(keys)})"
         if kind == "select":
-            keep = rng.sample(self.num + self.chr, k=rng.randint(1, len(self.num + self.chr)))
+            keep = rng.sample(self.num + self.chr + self.dts, k=rng.randint(1, len(self.num + self.chr + self.dts)))
             self.num = [c for c in self.num if c in keep]
             self.chr = [c for c in self.chr if c in keep]
+            self.dts = [c for c in self.dts if c in keep]
             return f"select({', '.join(keep)})"
         if kind == "gmutate" and self.chr:
             v = self.fresh()
@@ -141,6 +148,7 @@ class Pipe:
             keys = rng.sample(self.chr, k=rng.randint(1, len(self.chr)))
             aggs = {self.fresh(): self.agg() for _ in range(rng.randint(1, 2))}
             self.chr, self.num = keys, list(aggs)
+            self.dts = []
             by = keys[0] if len(keys) == 1 else "c(" + ", ".join(keys) + ")"
             return "summarise(" + ", ".join(f"{k} = {v}" for k, v in aggs.items()) + f", .by = {by})"
         if kind == "bymutate" and self.chr:
@@ -179,6 +187,7 @@ class Pipe:
                 else:
                     names.append(c)
             self.chr, self.num = [key], names
+            self.dts = []
             return f"group_by({key}) |> summarise(across(c({', '.join(cols)}), {fns}), .groups = \"drop\")"
         if kind == "chain" and self.chr:
             keys = rng.sample(self.chr, k=rng.randint(1, len(self.chr)))
@@ -187,15 +196,40 @@ class Pipe:
             body = (f"{a} = sum({col}, na.rm = TRUE), {b} = n(), "
                     f"{c} = {rng.choice([f'{a} / {b}', f'round({a} * 2, 1)', f'{b} - 1', f'ifelse({b} > 1, {a}, 0)'])}")
             self.chr, self.num = keys, [a, b, c]
+            self.dts = []
             return f"group_by({', '.join(keys)}) |> summarise({body}, .groups = \"drop\")"
         if kind == "gbexpr" and self.num:
             v = self.fresh()
             col = rng.choice(self.num)
             a = self.fresh()
             self.chr, self.num = [], [a]
+            self.dts = []
             # computed key is numeric/logical; keep only the summary afterwards
             return (f"group_by({v} = {rng.choice([f'{col} > 0', f'{col} %/% 10'])}) |> "
                     f"summarise({a} = n(), .groups = \"drop\") |> select({a})")
+        if kind == "dfilter" and self.dts:
+            d = rng.choice(self.dts)
+            day = (datetime.date(2023, 12, 25) + datetime.timedelta(days=rng.randint(0, 90))).isoformat()
+            return rng.choice([f'filter({d} > as.Date("{day}"))', f'filter({d} <= "{day}" | is.na({d}))', f"filter(!is.na({d}))"])
+        if kind == "dparts" and self.dts:
+            d = rng.choice(self.dts)
+            v = self.fresh()
+            fn = rng.choice(["year", "month", "day", "wday", "yday", "quarter"])
+            self.num.append(v)
+            return f"mutate({v} = {fn}({d}))"
+        if kind == "ddiff" and self.dts:
+            d = rng.choice(self.dts)
+            v, w = self.fresh(), self.fresh()
+            self.num.append(v)
+            self.dts.append(w)
+            return f'mutate({v} = as.numeric({d} - as.Date("2024-01-01")), {w} = {d} + {rng.randint(-40, 40)})'
+        if kind == "dsum" and self.dts and self.chr:
+            key = rng.choice(self.chr)
+            d = rng.choice(self.dts)
+            a, b = self.fresh(), self.fresh()
+            self.chr, self.num, self.dts = [key], [], [a, b]
+            na = rng.choice(["", ", na.rm = TRUE"])
+            return f"group_by({key}) |> summarise({a} = min({d}{na}), {b} = max({d}{na}), .groups = \"drop\")"
         return f"filter({self.cond()})" if self.num else "arrange(" + self.chr[0] + ")"
 
 def gen_pipeline():
@@ -210,7 +244,7 @@ with tempfile.TemporaryDirectory() as tmp:
         data = os.path.join(tmp, f"d{i}.csv")
         gen_data(data)
         pipe = gen_pipeline()
-        body = f'library(dplyr)\nlibrary(readr)\nd <- read_csv("{data}", show_col_types = FALSE)\nresult <- {pipe}\n'
+        body = f'library(dplyr)\nlibrary(readr)\nlibrary(lubridate)\nd <- read_csv("{data}", show_col_types = FALSE)\nresult <- {pipe}\n'
         r_out, g_out = os.path.join(tmp, "r.csv"), os.path.join(tmp, "g.csv")
         for p in (r_out, g_out):
             if os.path.exists(p):

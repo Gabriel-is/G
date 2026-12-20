@@ -381,3 +381,67 @@ fn group_by_computed_column() {
     assert_eq!(bools(&df, "big"), vec![Some(false), Some(true), None]);
     assert_eq!(nums(&df, "n"), vec![Some(2.0), Some(2.0), Some(1.0)]);
 }
+
+const DATES: &str = "k,d\n1,2024-02-28\n2,NA\n3,2023-12-31\n4,2024-03-01\n";
+
+#[test]
+fn iso_dates_read_as_dates_and_compare_with_literals() {
+    let df = run(&format!("cut <- as.Date(\"2024-01-01\")\nresult <- {} |> filter(d > cut, d < \"2024-03-01\")", csv("dt1", DATES)));
+    assert_eq!(nums(&df, "k"), vec![Some(1.0)]);
+}
+
+#[test]
+fn date_arithmetic_matches_r() {
+    let df = run(&format!(
+        "result <- {} |> mutate(nxt = d + 1, back = d - 30, gap = as.numeric(as.Date(\"2024-03-01\") - d), days = as.numeric(d))",
+        csv("dt2", DATES)
+    ));
+    assert_eq!(df.column("nxt").unwrap().dtype(), &DataType::Date);
+    assert_eq!(nums(&df, "gap"), vec![Some(2.0), None, Some(61.0), Some(0.0)]); // 2024 is a leap year
+    assert_eq!(nums(&df, "days")[0], Some(19_781.0));
+}
+
+#[test]
+fn lubridate_parts() {
+    // 2024-02-28 is a Wednesday: lubridate wday() = 4 (Sunday = 1)
+    let df = run(&format!(
+        "result <- {} |> mutate(y = year(d), m = month(d), dd = day(d), w = wday(d), q = quarter(d), j = yday(d), f = format(d, \"%Y/%m\"))",
+        csv("dt3", DATES)
+    ));
+    assert_eq!(nums(&df, "w"), vec![Some(4.0), None, Some(1.0), Some(6.0)]);
+    assert_eq!(nums(&df, "q"), vec![Some(1.0), None, Some(4.0), Some(1.0)]);
+    assert_eq!(nums(&df, "j"), vec![Some(59.0), None, Some(365.0), Some(61.0)]);
+    assert_eq!(strs(&df, "f")[0], Some("2024/02".into()));
+}
+
+#[test]
+fn min_max_keep_the_date_type() {
+    let df = run(&format!("result <- {} |> summarise(a = min(d, na.rm = TRUE), b = max(d))", csv("dt4", DATES)));
+    assert_eq!(df.column("a").unwrap().dtype(), &DataType::Date);
+    assert_eq!(df.column("b").unwrap().null_count(), 1, "max() without na.rm is NA");
+}
+
+#[test]
+fn invalid_date_literal_is_an_error_but_ymd_gives_na() {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    assert!(it.run(&parse(&format!("result <- {} |> filter(d > as.Date(\"nope\"))", csv("dt5", DATES))).unwrap()).is_err());
+    let df = run(&format!("result <- {} |> mutate(z = ymd(\"2023-02-30\"))", csv("dt6", DATES)));
+    assert_eq!(df.column("z").unwrap().null_count(), 4);
+}
+
+#[test]
+fn plain_string_comparisons_are_not_parsed_as_dates() {
+    let df = run(&format!("result <- {} |> filter(g == \"a\")", csv("strcmp", DATA)));
+    assert_eq!(df.height(), 2);
+}
+
+#[test]
+fn nan_propagates_through_aggregates_without_na_rm() {
+    let src = csv("nanagg", "g,x,y\na,NA,1\nb,1,2\nb,2,NA\n");
+    let df = run(&format!(
+        "result <- {src} |> group_by(g) |> mutate(m = mean(x, na.rm = TRUE)) |> ungroup() |> summarise(lo = min(m), hi = max(m, na.rm = TRUE))"
+    ));
+    assert!(nums(&df, "lo")[0].unwrap().is_nan());
+    assert_eq!(nums(&df, "hi"), vec![Some(1.5)]);
+}

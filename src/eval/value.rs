@@ -14,6 +14,8 @@ pub enum Value {
     Num(Vec<Option<f64>>),
     Str(Vec<Option<String>>),
     Bool(Vec<Option<bool>>),
+    /// R Date: days since 1970-01-01
+    Date(Vec<Option<i32>>),
     Frame(Frame),
 }
 
@@ -24,6 +26,7 @@ impl Value {
             Value::Num(_) => "numeric",
             Value::Str(_) => "character",
             Value::Bool(_) => "logical",
+            Value::Date(_) => "Date",
             Value::Frame(_) => "data.frame",
         }
     }
@@ -49,7 +52,11 @@ pub(super) fn value_lit(v: &Value) -> Result<Expr> {
         Value::Num(x) if x.len() == 1 => x[0].map(lit).unwrap_or(lit(NULL)),
         Value::Str(x) if x.len() == 1 => x[0].as_deref().map(lit).unwrap_or(lit(NULL)),
         Value::Bool(x) if x.len() == 1 => x[0].map(lit).unwrap_or(lit(NULL)),
-        Value::Num(_) | Value::Str(_) | Value::Bool(_) => not_ported!("vector variables inside verbs (except with %in%)"),
+        Value::Date(x) if x.len() == 1 => match x[0] {
+            Some(d) => lit(d).cast(DataType::Date),
+            None => lit(NULL).cast(DataType::Date),
+        },
+        Value::Num(_) | Value::Str(_) | Value::Bool(_) | Value::Date(_) => not_ported!("vector variables inside verbs (except with %in%)"),
         Value::Null => lit(NULL),
         Value::Frame(_) => bail!("can't use a data frame inside a column expression"),
     })
@@ -60,6 +67,7 @@ pub(super) fn value_to_series(name: &str, v: &Value) -> Result<Series> {
         Value::Num(x) => Series::new(name.into(), x.clone()),
         Value::Str(x) => Series::new(name.into(), x.clone()),
         Value::Bool(x) => Series::new(name.into(), x.clone()),
+        Value::Date(x) => Series::new(name.into(), x.clone()).cast(&DataType::Date)?,
         _ => bail!("not a vector"),
     })
 }
@@ -71,6 +79,7 @@ pub(super) fn column_to_value(df: &DataFrame, name: &str) -> Result<Value> {
         DataType::Boolean => Value::Bool(s.bool()?.iter().collect()),
         dt if dt.is_primitive_numeric() => Value::Num(s.cast(&DataType::Float64)?.f64()?.iter().collect()),
         DataType::Null => Value::Bool(vec![None; s.len()]),
+        DataType::Date => Value::Date(s.cast(&DataType::Int32)?.i32()?.iter().collect()),
         dt => not_ported!("columns of type {dt}"),
     })
 }
@@ -81,8 +90,15 @@ pub(super) fn concat_values(vals: Vec<Value>) -> Result<Value> {
         Value::Bool(_) => 1,
         Value::Num(_) => 2,
         Value::Str(_) => 3,
+        Value::Date(_) => 5,
         Value::Frame(_) => 4,
     };
+    if vals.iter().any(|v| matches!(v, Value::Date(_))) {
+        if vals.iter().all(|v| matches!(v, Value::Date(_) | Value::Null)) {
+            return Ok(Value::Date(vals.into_iter().flat_map(|v| if let Value::Date(x) = v { x } else { vec![] }).collect()));
+        }
+        not_ported!("c() mixing Dates with other types");
+    }
     let top = vals.iter().map(rank).max().unwrap_or(0);
     Ok(match top {
         0 => Value::Null,
@@ -148,6 +164,7 @@ pub(super) fn fmt_plain(v: &Value) -> String {
         Value::Num(x) => x.iter().map(|o| o.map(fmt_num).unwrap_or("NA".into())).collect::<Vec<_>>().join(" "),
         Value::Str(x) => x.iter().map(|o| o.clone().unwrap_or("NA".into())).collect::<Vec<_>>().join(" "),
         Value::Bool(x) => x.iter().map(|o| o.map(|b| if b { "TRUE" } else { "FALSE" }).unwrap_or("NA").to_string()).collect::<Vec<_>>().join(" "),
+        Value::Date(x) => x.iter().map(|o| o.map(super::dates::format_date).unwrap_or("NA".into())).collect::<Vec<_>>().join(" "),
         Value::Null => "NULL".into(),
         Value::Frame(_) => "<data.frame>".into(),
     }
@@ -166,6 +183,10 @@ pub fn print_value(v: &Value) -> Result<()> {
         Value::Str(x) => println!(
             "[1] {}",
             x.iter().map(|o| o.as_ref().map(|s| format!("\"{s}\"")).unwrap_or("NA".into())).collect::<Vec<_>>().join(" ")
+        ),
+        Value::Date(x) => println!(
+            "[1] {}",
+            x.iter().map(|o| o.map(|d| format!("\"{}\"", super::dates::format_date(d))).unwrap_or("NA".into())).collect::<Vec<_>>().join(" ")
         ),
         other => println!("[1] {}", fmt_plain(other)),
     }

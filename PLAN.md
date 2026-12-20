@@ -61,6 +61,10 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
 | NaN counts as missing for `is.na`, comparisons, `na.rm` and sort order | `fill_nan(NA)` on numeric operands |
 | readr reads an all-NA column (first 1000 rows) as logical | cast to Boolean on read |
 | logical in arithmetic is 0/1 | arithmetic casts to Float64 |
+| without `na.rm`, NaN in the input makes min/max/... NaN | `when(is_nan.any)` |
+| Date − Date is days; Date ± n is a Date; `"2024-01-01"` compared with a Date is a date | static Date typing in the translator |
+| `wday()` counts Sunday as 1 | `weekday % 7 + 1` |
+| `min()`/`max()` of no dates is Inf/−Inf (a Date) | sentinel days, written as `Inf` |
 | readr writes Inf as `Inf`, NaN as `NA` | write_csv formats floats |
 
 ## Milestones
@@ -74,9 +78,11 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
   summarise), `across()` (tidyselect incl. `where()`, functions, `\(x)`
   lambdas, `~ .x` formulas, `list()` of functions, `.names`),
   `row_number()`, `min_rank()`, `dense_rank()`, summaries that use earlier
-  summaries, `group_by(name = expr)`. To do: joins (`left_join`,
+  summaries, `group_by(name = expr)`, Dates (ISO dates on read, `as.Date`,
+  `ymd`, date arithmetic and comparisons, `year/month/day/wday/yday/
+  quarter`, `format`). To do: joins (`left_join`,
   `inner_join`, `anti_join`…), `slice_*`, `n()` in more places,
-  factors as Categorical, Dates/POSIXct, `lubridate` basics.
+  factors as Categorical, POSIXct date-times, `floor_date`, `make_date`.
 - **M2 — tidyr + readr + stringr:** `pivot_longer/wider`, `separate`,
   `unnest`, full `read_csv` col_types, stringr's common verbs (regex
   translated to Rust regex with ICU-compatibility checks).

@@ -6,7 +6,7 @@ license = "AGPL-3.0-only"
 description = "R and tidyverse syntax on a fast columnar engine"
 
 [dependencies]
-polars = { version = "0.55", default-features = false, features = ["lazy", "csv", "fmt", "strings", "temporal", "abs", "round_series", "log", "cum_agg", "is_in", "concat_str", "rank", "semi_anti_join"] }
+polars = { version = "0.55", default-features = false, features = ["lazy", "csv", "fmt", "strings", "temporal", "abs", "round_series", "log", "cum_agg", "is_in", "concat_str", "rank", "semi_anti_join", "dtype-date", "dtype-datetime"] }
 anyhow = "1"
 
 [dev-dependencies]

@@ -24,6 +24,25 @@ impl<'a> Mask<'a> {
         args.iter().any(|a| a.name.as_deref() == Some("na.rm") && matches!(a.value, A::Bool(true)))
     }
 
+    /// Best-effort static type check: does this R expression produce a Date?
+    pub fn is_date(&self, e: &A) -> bool {
+        match e {
+            A::Ident(n) => match self.schema.get(n) {
+                Some(dt) => dt == &DataType::Date,
+                None => matches!(self.env.get(n), Some(Value::Date(_))),
+            },
+            A::Binary { op, l, r } if op == "+" => self.is_date(l) != self.is_date(r),
+            A::Binary { op, l, r } if op == "-" => self.is_date(l) && !self.is_date(r),
+            A::Call { f, args } => match f.as_str() {
+                "as.Date" | "ymd" => true,
+                "min" | "max" | "first" | "last" | "lag" | "lead" => args.first().is_some_and(|a| self.is_date(&a.value)),
+                "if_else" | "ifelse" => args.get(1).is_some_and(|a| self.is_date(&a.value)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Best-effort static type check: does this R expression produce numbers?
     fn is_numeric(&self, e: &A) -> bool {
         match e {
@@ -92,7 +111,41 @@ impl<'a> Mask<'a> {
                     // R: NA %in% x is FALSE unless x has NA
                     return Ok(lhs.is_in(lit(s).implode(true), true).fill_null(lit(false)));
                 }
-                let (mut a, mut b) = (self.expr(l)?, self.expr(r)?);
+                // Dates: a string compared with a Date is read as a date, like R
+                let (ld, rd) = (self.is_date(l), self.is_date(r));
+                let as_date_lit = |e: &A| -> Result<Option<Expr>> {
+                    Ok(match e {
+                        A::Str(s) => Some(match dates::parse_date(s) {
+                            Some(d) => lit(d).cast(DataType::Date),
+                            None => bail!("character string is not in a standard unambiguous format"),
+                        }),
+                        _ => None,
+                    })
+                };
+                let cmp = ["==", "!=", "<", ">", "<=", ">="].contains(&op.as_str());
+                let mut a = match if cmp && rd { as_date_lit(l)? } else { None } {
+                    Some(x) => x,
+                    None => self.expr(l)?,
+                };
+                let mut b = match if cmp && ld { as_date_lit(r)? } else { None } {
+                    Some(x) => x,
+                    None => self.expr(r)?,
+                };
+                if (op == "+" || op == "-") && (ld || rd) {
+                    let days = |e: Expr| e.cast(DataType::Int32).cast(DataType::Float64);
+                    return Ok(match (ld, rd, op.as_str()) {
+                        // Date - Date: a difference in days (R's difftime; written as a number)
+                        (true, true, "-") => days(a) - days(b),
+                        (true, true, _) => bail!("binary + is not defined for \"Date\" objects"),
+                        (true, false, _) => {
+                            let n = b.cast(DataType::Float64);
+                            let v = if op == "+" { days(a) + n } else { days(a) - n };
+                            v.floor().cast(DataType::Int32).cast(DataType::Date)
+                        }
+                        (false, true, "+") => (a.cast(DataType::Float64) + days(b)).floor().cast(DataType::Int32).cast(DataType::Date),
+                        _ => bail!("can only subtract from \"Date\" objects"),
+                    });
+                }
                 if ["==", "!=", "<", ">", "<=", ">="].contains(&op.as_str()) && (self.is_numeric(l) || self.is_numeric(r)) {
                     // R: comparisons with NaN are NA (Polars orders NaN as a value)
                     a = nan_as_na(a);
@@ -143,13 +196,18 @@ impl<'a> Mask<'a> {
     fn call(&self, f: &str, args: &[Arg]) -> Result<Expr> {
         let na_rm = self.na_rm(args);
         Ok(match f {
+            "mean" | "sum" | "median" | "sd" | "var"
+                if args.iter().find(|a| a.name.is_none()).is_some_and(|a| self.is_date(&a.value)) =>
+            {
+                not_ported!("{f}() of Dates")
+            }
             "mean" | "sum" | "min" | "max" | "median" | "sd" | "var" => {
                 let raw = self.positional(args, 0)?;
                 let text_extreme = (f == "min" || f == "max")
                     && args.iter().find(|a| a.name.is_none()).is_some_and(|a| match &a.value {
                         A::Str(_) => true,
-                        A::Ident(n) => self.schema.get(n) == Some(&DataType::String),
-                        _ => false,
+                        A::Ident(n) if self.schema.get(n) == Some(&DataType::String) => true,
+                        v => self.is_date(v),
                     });
                 // min/max also work on text (and keep their type); everything else is numeric.
                 // R: na.rm = TRUE drops NaN as well as NA.
@@ -177,7 +235,20 @@ impl<'a> Mask<'a> {
                     _ => None, // median, sd, var: NA
                 };
                 let base = if text_extreme { base } else { base.cast(DataType::Float64) };
+                // R: without na.rm, a NaN in the input makes min/max/median/... NaN too
+                let base = if !text_extreme && !na_rm {
+                    when(x.clone().is_nan().any(true)).then(lit(f64::NAN)).otherwise(base)
+                } else {
+                    base
+                };
                 let empty = if text_extreme { None } else { empty };
+                let date_arg = args.iter().find(|a| a.name.is_none()).is_some_and(|a| self.is_date(&a.value));
+                if date_arg {
+                    // R: min/max of no dates is Inf/-Inf, still a Date
+                    let inf = if f == "min" { dates::DATE_INF } else { dates::DATE_NEG_INF };
+                    let base = when(x.clone().count().eq(lit(0))).then(lit(inf).cast(DataType::Date)).otherwise(base);
+                    return Ok(self.agg(x, base, na_rm, None));
+                }
                 self.agg(x.clone(), base, na_rm, empty)
             }
             "n" => self.windowed(len().cast(DataType::Int32)),
@@ -209,6 +280,62 @@ impl<'a> Mask<'a> {
             "cumsum" => self.windowed(self.positional(args, 0)?.cum_sum(false)),
             "lag" => self.windowed(self.positional(args, 0)?.shift(lit(1))),
             "lead" => self.windowed(self.positional(args, 0)?.shift(lit(-1))),
+            "as.Date" | "ymd" => {
+                let a = args.iter().find(|a| a.name.is_none()).ok_or_else(|| anyhow!("{f}() needs an argument"))?;
+                if args.iter().any(|a| a.name.is_some()) {
+                    not_ported!("{f}() with format/origin arguments");
+                }
+                match &a.value {
+                    A::Str(s) => match dates::parse_date(s) {
+                        Some(d) => lit(d).cast(DataType::Date),
+                        None if f == "ymd" => lit(NULL).cast(DataType::Date),
+                        None => bail!("character string is not in a standard unambiguous format"),
+                    },
+                    v if self.is_date(v) => self.expr(v)?,
+                    v if self.schema.get(match v { A::Ident(n) => n.as_str(), _ => "" }) == Some(&DataType::String) => {
+                        let fmt = if f == "ymd" { "%Y-%m-%d" } else { "%Y-%m-%d" };
+                        self.expr(v)?.str().to_date(StrptimeOptions {
+                            format: Some(fmt.into()),
+                            strict: false,
+                            exact: true,
+                            cache: true,
+                        })
+                    }
+                    _ => not_ported!("{f}() on this kind of value"),
+                }
+            }
+            "year" | "month" | "day" | "mday" | "wday" | "yday" | "quarter" => {
+                let a = args.iter().find(|a| a.name.is_none()).ok_or_else(|| anyhow!("{f}() needs an argument"))?;
+                if args.iter().any(|a| a.name.is_some()) {
+                    not_ported!("{f}() options (label, week_start, ...)");
+                }
+                if !self.is_date(&a.value) {
+                    not_ported!("{f}() on a non-Date value");
+                }
+                let x = self.expr(&a.value)?;
+                let v = match f {
+                    "year" => x.dt().year(),
+                    "month" => x.dt().month(),
+                    "day" | "mday" => x.dt().day(),
+                    // lubridate: Sunday = 1 ... Saturday = 7; Polars: Monday = 1 ... Sunday = 7
+                    "wday" => x.dt().weekday().cast(DataType::Int32) % lit(7) + lit(1),
+                    "yday" => x.dt().ordinal_day(),
+                    _ => x.dt().quarter(),
+                };
+                v.cast(DataType::Float64)
+            }
+            "format" => {
+                let a = args.iter().find(|a| a.name.is_none()).ok_or_else(|| anyhow!("format() needs an argument"))?;
+                if !self.is_date(&a.value) {
+                    not_ported!("format() on non-Date values");
+                }
+                let fmt = match args.iter().filter(|a| a.name.is_none()).nth(1).or_else(|| args.iter().find(|a| a.name.as_deref() == Some("format"))) {
+                    Some(Arg { value: A::Str(s), .. }) => s.clone(),
+                    Some(_) => not_ported!("format() with a computed format"),
+                    None => "%Y-%m-%d".into(),
+                };
+                self.expr(&a.value)?.dt().strftime(&fmt)
+            }
             "is.na" => {
                 // R: is.na(NaN) is TRUE
                 let a = args.iter().find(|a| a.name.is_none()).ok_or_else(|| anyhow!("is.na needs an argument"))?;
@@ -241,7 +368,14 @@ impl<'a> Mask<'a> {
                     |_, f| Ok(Field::new(f.name().clone(), DataType::Float64)),
                 )
             }
-            "as.numeric" | "as.double" => self.positional(args, 0)?.cast(DataType::Float64),
+            "as.numeric" | "as.double" => {
+                let x = self.positional(args, 0)?;
+                if args.first().is_some_and(|a| self.is_date(&a.value)) {
+                    x.cast(DataType::Int32).cast(DataType::Float64)
+                } else {
+                    x.cast(DataType::Float64)
+                }
+            }
             "as.integer" => self.positional(args, 0)?.cast(DataType::Int32),
             "as.character" => self.positional(args, 0)?.cast(DataType::String),
             "toupper" => self.positional(args, 0)?.str().to_uppercase(),

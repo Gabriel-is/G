@@ -14,6 +14,7 @@ use std::collections::HashMap;
 pub use crate::error::NotPorted;
 
 mod across;
+pub mod dates;
 mod join;
 mod mask;
 mod select;
@@ -103,6 +104,8 @@ impl Interp {
                 let path = self.string_arg(args, 0, "file")?;
                 let lf = LazyCsvReader::new(PlRefPath::new(path.as_str()))
                     .with_has_header(true)
+                    // readr parses ISO dates into Date columns
+                    .with_try_parse_dates(true)
                     // readr's default na = c("", "NA")
                     .with_null_values(Some(NullValues::AllColumns(vec!["".into(), "NA".into()])))
                     .with_infer_schema_length(Some(10_000))
@@ -127,6 +130,14 @@ impl Interp {
                 let lf = if all_na.is_empty() { lf } else { lf.with_columns(all_na) };
                 return Ok(Value::Frame(Frame { lf, groups: vec![] }));
             }
+            "as.Date" | "ymd" if args.iter().filter(|a| a.name.is_none()).count() == 1 && args.iter().all(|a| a.name.is_none()) => {
+                return Ok(match self.eval(&args[0].value)? {
+                    Value::Str(x) => Value::Date(x.iter().map(|o| o.as_deref().and_then(dates::parse_date)).collect()),
+                    v @ Value::Date(_) => v,
+                    Value::Num(x) if f == "as.Date" => Value::Date(x.iter().map(|o| o.map(|d| d.floor() as i32)).collect()),
+                    v => not_ported!("{f}() on {}", v.type_name()),
+                });
+            }
             "c" => return concat_values(args.iter().map(|a| self.eval(&a.value)).collect::<Result<Vec<_>>>()?),
             "print" => {
                 let a = args.first().ok_or_else(|| anyhow!("argument \"x\" is missing, with no default"))?;
@@ -148,7 +159,29 @@ impl Interp {
                 let path = self.string_arg(args, 1, "file")?;
                 // readr writes Inf/-Inf as "Inf"/"-Inf" and NaN as NA
                 let schema = f.lf.clone().collect_schema()?;
-                let fmt: Vec<Expr> = schema
+                let mut fmt: Vec<Expr> = schema
+                    .iter()
+                    .filter(|(_, dt)| *dt == &DataType::Date)
+                    .map(|(n, _)| {
+                        let c = col(n.clone());
+                        let days = c.clone().cast(DataType::Int32);
+                        when(days.clone().eq(lit(dates::DATE_INF)))
+                            .then(lit("Inf"))
+                            .when(days.eq(lit(dates::DATE_NEG_INF)))
+                            .then(lit("-Inf"))
+                            .otherwise({
+                                // format only real dates (Polars can't render the sentinels)
+                                let d = c.clone().cast(DataType::Int32);
+                                when(d.clone().eq(lit(dates::DATE_INF)).or(d.eq(lit(dates::DATE_NEG_INF))))
+                                    .then(lit(NULL).cast(DataType::Date))
+                                    .otherwise(c)
+                                    .dt()
+                                    .strftime("%Y-%m-%d")
+                            })
+                            .alias(n.clone())
+                    })
+                    .collect();
+                fmt.extend(schema
                     .iter()
                     .filter(|(_, dt)| dt.is_float())
                     .map(|(n, _)| {
@@ -161,8 +194,7 @@ impl Interp {
                             .then(lit(NULL).cast(DataType::String))
                             .otherwise(c.cast(DataType::String))
                             .alias(n.clone())
-                    })
-                    .collect();
+                    }));
                 let lf = if fmt.is_empty() { f.lf } else { f.lf.with_columns(fmt) };
                 let mut df = lf.collect()?;
                 let mut file = std::fs::File::create(&path)?;
@@ -184,6 +216,7 @@ impl Interp {
                     Value::Num(x) => x.len(),
                     Value::Str(x) => x.len(),
                     Value::Bool(x) => x.len(),
+                    Value::Date(x) => x.len(),
                     Value::Null => 0,
                     Value::Frame(f) => f.lf.clone().collect_schema()?.len(),
                 };
@@ -214,7 +247,7 @@ impl Interp {
             let v = self.eval(&a.value)?;
             let name = format!("__a{i}");
             match &v {
-                Value::Num(_) | Value::Str(_) | Value::Bool(_) => {
+                Value::Num(_) | Value::Str(_) | Value::Bool(_) | Value::Date(_) => {
                     let s = value_to_series(&name, &v)?;
                     let is_scalar = s.len() == 1;
                     cols.push(s);
@@ -241,6 +274,9 @@ impl Interp {
             Value::Num(x) => x[0].map(A::Num).unwrap_or(A::Na),
             Value::Str(x) => x[0].clone().map(A::Str).unwrap_or(A::Na),
             Value::Bool(x) => x[0].map(A::Bool).unwrap_or(A::Na),
+            Value::Date(x) => x[0]
+                .map(|d| A::Call { f: "as.Date".into(), args: vec![Arg { name: None, value: A::Str(dates::format_date(d)) }] })
+                .unwrap_or(A::Na),
             _ => A::Null,
         }
     }
