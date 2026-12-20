@@ -52,6 +52,7 @@ class Pipe:
         self.num = ["n1", "n2", "n3"]
         self.chr = ["g1", "g2"]
         self.dts = ["dt"]
+        self.fcts = {}
         self.grouped = []
         self.k = 0
 
@@ -97,7 +98,7 @@ class Pipe:
     def step(self):
         kinds = ["filter", "mutate", "arrange", "summarise", "count", "distinct", "select", "gmutate", "gfilter",
                  "bysum", "bymutate", "rank", "across_m", "across_s", "chain", "gbexpr",
-                 "dfilter", "dparts", "ddiff", "dsum"]
+                 "dfilter", "dparts", "ddiff", "dsum", "fct", "fct_rev"]
         if not self.num:
             kinds = ["arrange", "distinct"] if self.chr else ["arrange"]
         kind = rng.choice(kinds)
@@ -207,6 +208,24 @@ class Pipe:
             # computed key is numeric/logical; keep only the summary afterwards
             return (f"group_by({v} = {rng.choice([f'{col} > 0', f'{col} %/% 10'])}) |> "
                     f"summarise({a} = n(), .groups = \"drop\") |> select({a})")
+        if kind == "fct" and self.chr:
+            c = rng.choice(self.chr)
+            if c in self.fcts:
+                return f"arrange({c})"
+            if rng.random() < 0.5:
+                levels = rng.sample(STRS + ["x", "y"], k=rng.randint(2, 6))
+                self.fcts[c] = levels
+                lv = ", ".join(f'"{l}"' for l in levels)
+                return f"mutate({c} = factor({c}, levels = c({lv})))"
+            self.fcts[c] = None
+            return f"mutate({c} = factor({c}))"
+        if kind == "fct_rev" and self.fcts:
+            c = rng.choice(list(self.fcts))
+            if c not in self.chr:
+                return "arrange(" + (self.chr[0] if self.chr else self.num[0]) + ")" if (self.chr or self.num) else "ungroup()"
+            v = self.fresh()
+            self.num.append(v)
+            return rng.choice([f"mutate({c} = fct_rev({c}))", f"mutate({v} = as.integer({c}))"])
         if kind == "dfilter" and self.dts:
             d = rng.choice(self.dts)
             day = (datetime.date(2023, 12, 25) + datetime.timedelta(days=rng.randint(0, 90))).isoformat()
@@ -244,7 +263,7 @@ with tempfile.TemporaryDirectory() as tmp:
         data = os.path.join(tmp, f"d{i}.csv")
         gen_data(data)
         pipe = gen_pipeline()
-        body = f'library(dplyr)\nlibrary(readr)\nlibrary(lubridate)\nd <- read_csv("{data}", show_col_types = FALSE)\nresult <- {pipe}\n'
+        body = f'library(dplyr)\nlibrary(readr)\nlibrary(lubridate)\nlibrary(forcats)\nd <- read_csv("{data}", show_col_types = FALSE)\nresult <- {pipe}\n'
         r_out, g_out = os.path.join(tmp, "r.csv"), os.path.join(tmp, "g.csv")
         for p in (r_out, g_out):
             if os.path.exists(p):

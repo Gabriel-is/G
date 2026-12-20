@@ -73,7 +73,14 @@ impl Interp {
             }
         }
         let size = size.unwrap_or(Size::N(1.0));
-        let over: Vec<Expr> = keys.iter().map(|k| col(k.as_str())).collect();
+        // factor keys as labels: Polars can't window on Enum alongside other keys
+        let over: Vec<Expr> = keys
+            .iter()
+            .map(|k| match schema.get(k) {
+                Some(DataType::Enum(_, _)) => col(k.as_str()).cast(DataType::String),
+                _ => col(k.as_str()),
+            })
+            .collect();
         let win = |e: Expr| -> Result<Expr> { if over.is_empty() { Ok(e) } else { Ok(e.over(over.clone())?) } };
         let n_rows = win(len().cast(DataType::Int64))?;
         // 1-based position of each row within its group

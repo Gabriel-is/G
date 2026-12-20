@@ -64,6 +64,8 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
 | without `na.rm`, NaN in the input makes min/max/... NaN | `when(is_nan.any)` |
 | Date − Date is days; Date ± n is a Date; `"2024-01-01"` compared with a Date is a date | static Date typing in the translator |
 | `wday()` counts Sunday as 1 | `weekday % 7 + 1` |
+| factors sort and group in level order; values outside the levels are NA; default levels are sorted unique values | Polars Enum; level codes for sorting; labels for multi-key group-by |
+| `<` on an unordered factor is NA (with a warning) | `lit(NA)` |
 | `min()`/`max()` of no dates is Inf/−Inf (a Date) | sentinel days, written as `Inf` |
 | readr writes Inf as `Inf`, NaN as `NA` | write_csv formats floats |
 
@@ -80,9 +82,11 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
   `row_number()`, `min_rank()`, `dense_rank()`, summaries that use earlier
   summaries, `group_by(name = expr)`, Dates (ISO dates on read, `as.Date`,
   `ymd`, date arithmetic and comparisons, `year/month/day/wday/yday/
-  quarter`, `format`). To do: joins (`left_join`,
+  quarter`, `format`), factors (`factor()` with or without levels, codes,
+  level-order sorting and grouping, `fct_rev`, `fct_relevel`). To do: joins (`left_join`,
   `inner_join`, `anti_join`…), `slice_*`, `n()` in more places,
-  factors as Categorical, POSIXct date-times, `floor_date`, `make_date`.
+  POSIXct date-times, `floor_date`, `make_date`, more forcats
+  (`fct_infreq`, `fct_lump`), ordered factors.
 - **M2 — tidyr + readr + stringr:** `pivot_longer/wider`, `separate`,
   `unnest`, full `read_csv` col_types, stringr's common verbs (regex
   translated to Rust regex with ICU-compatibility checks).

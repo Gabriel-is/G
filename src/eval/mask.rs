@@ -24,6 +24,108 @@ impl<'a> Mask<'a> {
         args.iter().any(|a| a.name.as_deref() == Some("na.rm") && matches!(a.value, A::Bool(true)))
     }
 
+    /// Levels of a factor-valued expression, if it statically is one.
+    pub fn enum_levels(&self, e: &A) -> Option<Vec<String>> {
+        match e {
+            A::Ident(n) => match self.schema.get(n) {
+                Some(DataType::Enum(fc, _)) => Some(fc.categories().values_iter().map(String::from).collect()),
+                _ => None,
+            },
+            A::Call { f, args } => match f.as_str() {
+                "factor" => self.factor_levels_arg(args).ok().flatten(),
+                "fct_rev" => {
+                    let mut l = self.enum_levels(&args.first()?.value)?;
+                    l.reverse();
+                    Some(l)
+                }
+                "fct_relevel" => {
+                    let l = self.enum_levels(&args.first()?.value)?;
+                    let mut front: Vec<String> = Vec::new();
+                    for a in &args[1..] {
+                        match &a.value {
+                            A::Str(s) => front.push(s.clone()),
+                            A::Call { f, args } if f == "c" => {
+                                for x in args {
+                                    if let A::Str(s) = &x.value {
+                                        front.push(s.clone())
+                                    }
+                                }
+                            }
+                            _ => return None,
+                        }
+                    }
+                    let mut out: Vec<String> = front.iter().filter(|x| l.contains(x)).cloned().collect();
+                    out.extend(l.into_iter().filter(|x| !front.contains(x)));
+                    Some(out)
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// 1-based level codes of a factor expression (R's as.integer(f)).
+    pub fn factor_codes(&self, e: &A) -> Result<Expr> {
+        let levels = self.enum_levels(e).ok_or_else(|| anyhow!("not a factor"))?;
+        let x = self.expr(e)?.cast(DataType::String);
+        let mut ch: Option<ChainedThen> = None;
+        let mut first: Option<Then> = None;
+        for (i, l) in levels.iter().enumerate() {
+            let cond = x.clone().eq(lit(l.as_str()));
+            let code = lit(i as i32 + 1);
+            if let Some(c) = ch.take() {
+                ch = Some(c.when(cond).then(code));
+            } else if let Some(t) = first.take() {
+                ch = Some(t.when(cond).then(code));
+            } else {
+                first = Some(when(cond).then(code));
+            }
+        }
+        let na = lit(NULL).cast(DataType::Int32);
+        Ok(match (ch, first) {
+            (Some(c), _) => c.otherwise(na),
+            (None, Some(t)) => t.otherwise(na),
+            _ => na,
+        })
+    }
+
+    /// The `levels =` of a factor() call: Some(levels), None if absent.
+    fn factor_levels_arg(&self, args: &[Arg]) -> Result<Option<Vec<String>>> {
+        let lv = args
+            .iter()
+            .find(|a| a.name.as_deref() == Some("levels"))
+            .or_else(|| args.iter().filter(|a| a.name.is_none()).nth(1));
+        let Some(lv) = lv else { return Ok(None) };
+        let strs = |v: &Value| -> Result<Vec<String>> {
+            match v {
+                Value::Str(x) => Ok(x.iter().flatten().cloned().collect()),
+                _ => not_ported!("non-character factor levels"),
+            }
+        };
+        let levels = match &lv.value {
+            A::Str(s) => vec![s.clone()],
+            A::Call { f, args } if f == "c" => {
+                let mut out = Vec::new();
+                for a in args {
+                    match &a.value {
+                        A::Str(s) => out.push(s.clone()),
+                        _ => not_ported!("computed factor levels"),
+                    }
+                }
+                out
+            }
+            A::Ident(n) if !self.schema.contains(n) => strs(self.env.get(n).ok_or_else(|| anyhow!("object '{n}' not found"))?)?,
+            _ => not_ported!("computed factor levels"),
+        };
+        let mut seen = std::collections::HashSet::new();
+        for (i, l) in levels.iter().enumerate() {
+            if !seen.insert(l) {
+                bail!("factor level [{}] is duplicated", i + 1);
+            }
+        }
+        Ok(Some(levels))
+    }
+
     /// Best-effort static type check: does this R expression produce a Date?
     pub fn is_date(&self, e: &A) -> bool {
         match e {
@@ -65,6 +167,10 @@ impl<'a> Mask<'a> {
 
     /// A sort key for arrange(): R sorts NaN with NA (last), Polars as the largest number.
     pub fn sort_key(&self, e: &A) -> Result<Expr> {
+        // factors sort by level order
+        if self.enum_levels(e).is_some() {
+            return self.factor_codes(e);
+        }
         let x = self.expr(e)?;
         Ok(if self.is_numeric(e) { nan_as_na(x) } else { x })
     }
@@ -101,7 +207,7 @@ impl<'a> Mask<'a> {
             }
             A::Binary { op, l, r } => {
                 if op == "%in%" {
-                    let lhs = self.expr(l)?;
+                    let lhs = if self.enum_levels(l).is_some() { self.expr(l)?.cast(DataType::String) } else { self.expr(l)? };
                     let rhs = match &**r {
                         A::Ident(n) if !self.schema.contains(n) => self.env.get(n).cloned().ok_or_else(|| anyhow!("object '{n}' not found"))?,
                         A::Call { f, args } if f == "c" => concat_values(args.iter().map(|a| const_value(&a.value)).collect::<Result<Vec<_>>>()?)?,
@@ -131,6 +237,19 @@ impl<'a> Mask<'a> {
                     Some(x) => x,
                     None => self.expr(r)?,
                 };
+                let (lf_, rf_) = (self.enum_levels(l).is_some(), self.enum_levels(r).is_some());
+                if lf_ || rf_ {
+                    if !(op == "==" || op == "!=") {
+                        // R: NA with the warning "'<' not meaningful for factors"
+                        return Ok(lit(NULL).cast(DataType::Boolean));
+                    }
+                    if lf_ {
+                        a = a.cast(DataType::String);
+                    }
+                    if rf_ {
+                        b = b.cast(DataType::String);
+                    }
+                }
                 if (op == "+" || op == "-") && (ld || rd) {
                     let days = |e: Expr| e.cast(DataType::Int32).cast(DataType::Float64);
                     return Ok(match (ld, rd, op.as_str()) {
@@ -280,6 +399,23 @@ impl<'a> Mask<'a> {
             "cumsum" => self.windowed(self.positional(args, 0)?.cum_sum(false)),
             "lag" => self.windowed(self.positional(args, 0)?.shift(lit(1))),
             "lead" => self.windowed(self.positional(args, 0)?.shift(lit(-1))),
+            "factor" | "fct_rev" | "fct_relevel" => {
+                let levels = match self.enum_levels(&A::Call { f: f.to_string(), args: args.to_vec() }) {
+                    Some(l) => l,
+                    None if f == "factor" && self.factor_levels_arg(args)?.is_none() => {
+                        not_ported!("factor() without levels outside mutate()/group_by()")
+                    }
+                    None => not_ported!("{f}() on this kind of value"),
+                };
+                if f == "factor" && args.iter().any(|a| a.name.as_deref().is_some_and(|n| n != "levels")) {
+                    not_ported!("factor() labels/exclude/ordered arguments");
+                }
+                let a = args.iter().find(|a| a.name.is_none()).ok_or_else(|| anyhow!("{f}() needs an argument"))?;
+                let dtype = DataType::from_frozen_categories(FrozenCategories::new(levels.iter().map(|s| s.as_str()))?);
+                // values outside the levels become NA, like R
+                self.expr(&a.value)?.cast(DataType::String).cast(dtype)
+            }
+            "levels" | "nlevels" => not_ported!("{f}() inside verbs"),
             "as.Date" | "ymd" => {
                 let a = args.iter().find(|a| a.name.is_none()).ok_or_else(|| anyhow!("{f}() needs an argument"))?;
                 if args.iter().any(|a| a.name.is_some()) {
@@ -367,6 +503,10 @@ impl<'a> Mask<'a> {
                     },
                     |_, f| Ok(Field::new(f.name().clone(), DataType::Float64)),
                 )
+            }
+            "as.numeric" | "as.double" | "as.integer" if args.first().is_some_and(|a| self.enum_levels(&a.value).is_some()) => {
+                let a = args.first().ok_or_else(|| anyhow!("{f}() needs an argument"))?;
+                self.factor_codes(&a.value)?
             }
             "as.numeric" | "as.double" => {
                 let x = self.positional(args, 0)?;

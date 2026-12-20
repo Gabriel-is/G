@@ -445,3 +445,32 @@ fn nan_propagates_through_aggregates_without_na_rm() {
     assert!(nums(&df, "lo")[0].unwrap().is_nan());
     assert_eq!(nums(&df, "hi"), vec![Some(1.5)]);
 }
+
+#[test]
+fn factor_levels_drive_order_and_values_outside_become_na() {
+    let src = csv("fct", "k,s\n1,b\n2,a\n3,z\n4,c\n5,NA\n");
+    let df = run(&format!("result <- {src} |> mutate(f = factor(s, levels = c(\"c\", \"a\", \"b\")), code = as.integer(f)) |> arrange(f)"));
+    assert_eq!(nums(&df, "k"), vec![Some(4.0), Some(2.0), Some(1.0), Some(3.0), Some(5.0)]);
+    assert_eq!(nums(&df, "code"), vec![Some(1.0), Some(2.0), Some(3.0), None, None]);
+}
+
+#[test]
+fn factor_without_levels_uses_sorted_unique_values() {
+    let df = run(&format!("result <- {} |> mutate(f = factor(s), code = as.integer(f))", csv("fct2", "s\nb\nA\na\nb\n")));
+    // C locale: "A" < "a" < "b"
+    assert_eq!(nums(&df, "code"), vec![Some(3.0), Some(1.0), Some(2.0), Some(3.0)]);
+}
+
+#[test]
+fn ordering_comparisons_on_factors_are_na() {
+    let df = run(&format!("result <- {} |> mutate(f = factor(s, levels = c(\"a\", \"b\")), z = f < \"b\")", csv("fct3", "s\na\nb\n")));
+    assert_eq!(bools(&df, "z"), vec![None, None]);
+}
+
+#[test]
+fn duplicated_levels_are_an_error() {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    let src = format!("result <- {} |> mutate(f = factor(s, levels = c(\"a\", \"a\")))", csv("fct4", "s\na\n"));
+    assert!(it.run(&parse(&src).unwrap()).unwrap_err().to_string().contains("duplicated"));
+}

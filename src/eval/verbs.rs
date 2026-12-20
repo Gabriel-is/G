@@ -38,7 +38,15 @@ impl Interp {
             Some(b) => Frame { lf: fr.lf, groups: b },
             None => fr,
         };
-        let over: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
+        // window keys: factors as labels (Polars can't window on Enum with other keys)
+        let over: Vec<Expr> = fr
+            .groups
+            .iter()
+            .map(|g| match schema.get(g) {
+                Some(DataType::Enum(_, _)) => col(g.as_str()).cast(DataType::String),
+                _ => col(g.as_str()),
+            })
+            .collect();
         let window = if over.is_empty() { None } else { Some(over.clone()) };
         let out = match f {
             "filter" => {
@@ -75,9 +83,10 @@ impl Interp {
                     if let A::Null = a.value {
                         lf = lf.drop(by_name([name.as_str()], true, false));
                     } else {
+                        let value = self.resolve_factor_levels(&a.value, &lf, &schema)?;
                         let e = {
                             let mask = Mask { schema: &schema, env: &self.env, over: window.clone() };
-                            mask.expr(&a.value)?
+                            mask.expr(&value)?
                         };
                         lf = lf.with_columns([e.alias(name.as_str())]);
                         created.push(name);
@@ -138,9 +147,10 @@ impl Interp {
                     match (&a.name, &a.value) {
                         (None, A::Ident(n)) | (None, A::Str(n)) => groups2.push(n.clone()),
                         (Some(n), e) => {
+                            let e = self.resolve_factor_levels(e, &lf, &schema)?;
                             let ex = {
                                 let mask = Mask { schema: &schema, env: &self.env, over: window.clone() };
-                                mask.expr(e)?
+                                mask.expr(&e)?
                             };
                             lf = lf.with_columns([ex.alias(n.as_str())]);
                             schema = lf.collect_schema()?;
@@ -199,6 +209,7 @@ impl Interp {
                     }
                 }
                 let keys: Vec<Expr> = fr.groups.iter().map(|g| col(g.as_str())).collect();
+                let (gkeys, restore) = group_key_exprs(&schema, &fr.groups);
                 let (lf, groups) = if fr.groups.is_empty() {
                     let lf = if aggs.is_empty() { fr.lf.select([len().alias("__g_one")]) } else { fr.lf.select(aggs) };
                     (lf, vec![])
@@ -207,13 +218,14 @@ impl Interp {
                         bail!("Can't supply both `.by` and `.groups`.");
                     }
                     // summarise(.by =) keeps groups in order of first appearance, unsorted
-                    (fr.lf.group_by_stable(keys.clone()).agg(aggs), vec![])
+                    (fr.lf.group_by_stable(gkeys.clone()).agg(aggs).with_columns(restore.clone()), vec![])
                 } else {
                     let lf = fr
                         .lf
-                        .group_by(keys.clone())
+                        .group_by(gkeys.clone())
                         .agg(aggs)
-                        .sort_by_exprs(keys.clone(), SortMultipleOptions::default().with_nulls_last(true).with_maintain_order(true));
+                        .with_columns(restore.clone())
+                        .sort_by_exprs(self.key_sort(&schema, &fr.groups)?, SortMultipleOptions::default().with_nulls_last(true).with_maintain_order(true));
                     let groups = match groups_opt.as_deref() {
                         None | Some("drop_last") => fr.groups[..fr.groups.len().saturating_sub(1)].to_vec(),
                         Some("drop") => vec![],
@@ -296,11 +308,12 @@ impl Interp {
                 let mut lf = if keys.is_empty() {
                     fr.lf.select([n_expr])
                 } else {
-                    let k: Vec<Expr> = keys.iter().map(|g| col(g.as_str())).collect();
+                    let (k, restore) = group_key_exprs(&schema, &keys);
                     fr.lf
-                        .group_by(k.clone())
+                        .group_by(k)
                         .agg([n_expr])
-                        .sort_by_exprs(k, SortMultipleOptions::default().with_nulls_last(true).with_maintain_order(true))
+                        .with_columns(restore)
+                        .sort_by_exprs(self.key_sort(&schema, &keys)?, SortMultipleOptions::default().with_nulls_last(true).with_maintain_order(true))
                 };
                 if sort {
                     lf = lf.sort_by_exprs([col("n")], SortMultipleOptions::default().with_order_descending(true).with_maintain_order(true));
@@ -313,7 +326,12 @@ impl Interp {
                 }
                 let names = if rest.is_empty() { schema.iter_names().map(|n| n.to_string()).collect() } else { select_names(&schema, rest)? };
                 let exprs: Vec<Expr> = names.iter().map(|n| col(n.as_str())).collect();
-                Frame { lf: fr.lf.select(exprs).unique_stable(None, UniqueKeepStrategy::First), groups: vec![] }
+                let (labels, restore) = group_key_exprs(&schema, &names);
+                let _ = exprs;
+                Frame {
+                    lf: fr.lf.select(labels).unique_stable(None, UniqueKeepStrategy::First).with_columns(restore),
+                    groups: vec![],
+                }
             }
             "pull" => {
                 let name = match rest.first().map(|a| &a.value) {
@@ -346,6 +364,63 @@ fn lit_string(e: &A) -> Result<String> {
         A::Str(s) => Ok(s.clone()),
         _ => bail!("expected a string literal"),
     }
+}
+
+impl Interp {
+    /// Sort expressions for group keys: factors sort by level order (as codes).
+    fn key_sort(&self, schema: &Schema, keys: &[String]) -> Result<Vec<Expr>> {
+        let mask = Mask { schema, env: &self.env, over: None };
+        keys.iter().map(|k| mask.sort_key(&A::Ident(k.clone()))).collect()
+    }
+
+    /// `factor(x)` with no levels needs the data: R's levels are the sorted
+    /// unique values. Compute them and rewrite to `factor(x, levels = c(...))`.
+    fn resolve_factor_levels(&self, e: &A, lf: &LazyFrame, schema: &Schema) -> Result<A> {
+        let rec = |x: &A| self.resolve_factor_levels(x, lf, schema);
+        Ok(match e {
+            A::Call { f, args }
+                if f == "factor" && args.len() == 1 && args[0].name.is_none() =>
+            {
+                let inner = rec(&args[0].value)?;
+                let ex = Mask { schema, env: &self.env, over: None }.expr(&inner)?;
+                let df = lf.clone().select([ex.alias("__lv")]).collect()?;
+                let col0 = df.column("__lv")?;
+                if col0.dtype() != &DataType::String {
+                    not_ported!("factor() of non-character values without levels");
+                }
+                // R sorts levels with the C locale here (byte order), dropping NA
+                let mut levels: Vec<String> = col0.str()?.iter().flatten().map(String::from).collect();
+                levels.sort();
+                levels.dedup();
+                let lv = A::Call { f: "c".into(), args: levels.into_iter().map(|l| Arg { name: None, value: A::Str(l) }).collect() };
+                A::Call { f: f.clone(), args: vec![Arg { name: None, value: inner }, Arg { name: Some("levels".into()), value: lv }] }
+            }
+            A::Call { f, args } => A::Call {
+                f: f.clone(),
+                args: args.iter().map(|a| Ok(Arg { name: a.name.clone(), value: rec(&a.value)? })).collect::<Result<_>>()?,
+            },
+            A::Binary { op, l, r } => A::Binary { op: op.clone(), l: Box::new(rec(l)?), r: Box::new(rec(r)?) },
+            A::Unary { op, e } => A::Unary { op: op.clone(), e: Box::new(rec(e)?) },
+            other => other.clone(),
+        })
+    }
+}
+
+/// Group-by key expressions. Polars can't group on a factor (Enum) mixed
+/// with other keys, so factors are grouped by label and cast back after.
+fn group_key_exprs(schema: &Schema, keys: &[String]) -> (Vec<Expr>, Vec<Expr>) {
+    let mut gk = Vec::new();
+    let mut restore = Vec::new();
+    for k in keys {
+        match schema.get(k) {
+            Some(dt @ DataType::Enum(_, _)) => {
+                gk.push(col(k.as_str()).cast(DataType::String).alias(k.as_str()));
+                restore.push(col(k.as_str()).cast(dt.clone()));
+            }
+            _ => gk.push(col(k.as_str())),
+        }
+    }
+    (gk, restore)
 }
 
 /// Identifiers an expression refers to (outside lambdas).

@@ -1,0 +1,8 @@
+library(dplyr)
+library(readr)
+birds <- read_csv("tests/data/birds.csv", show_col_types = FALSE)
+f <- birds |> mutate(s = factor(island, levels = c("Torgersen", "Dream", "Biscoe")))
+a <- f |> group_by(s, sex) |> mutate(m = mean(mass_g, na.rm = TRUE)) |> ungroup()
+b <- a |> group_by(s, sex) |> filter(mass_g > median(mass_g, na.rm = TRUE)) |> ungroup()
+c2 <- b |> group_by(s, sex) |> slice_head(n = 3) |> ungroup()
+result <- c2 |> distinct(s, sex) |> arrange(desc(s), sex)
