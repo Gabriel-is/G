@@ -66,6 +66,8 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
 | `wday()` counts Sunday as 1 | `weekday % 7 + 1` |
 | factors sort and group in level order; values outside the levels are NA; default levels are sorted unique values | Polars Enum; level codes for sorting; labels for multi-key group-by |
 | `<` on an unordered factor is NA (with a warning) | `lit(NA)` |
+| `as.character(1e6)` is `"1e+06"`: 15 significant digits, scientific when not wider | `r_num_to_string` port |
+| stringr replacements use `\\1`; `grepl(NA)` is FALSE but `str_detect(NA)` is NA | replacement translation; per-function NA rules |
 | `min()`/`max()` of no dates is Inf/−Inf (a Date) | sentinel days, written as `Inf` |
 | readr writes Inf as `Inf`, NaN as `NA` | write_csv formats floats |
 
@@ -87,9 +89,12 @@ anything not ported ──► NotPorted ──► fallback bridge ──► Rscr
   `inner_join`, `anti_join`…), `slice_*`, `n()` in more places,
   POSIXct date-times, `floor_date`, `make_date`, more forcats
   (`fct_infreq`, `fct_lump`), ordered factors.
-- **M2 — tidyr + readr + stringr:** `pivot_longer/wider`, `separate`,
-  `unnest`, full `read_csv` col_types, stringr's common verbs (regex
-  translated to Rust regex with ICU-compatibility checks).
+- **M2 — tidyr + readr + stringr (in progress):** done: stringr's common
+  verbs (`str_detect/starts/ends/extract/replace(_all)/count/length/sub/
+  pad/trim/squish/c/to_upper/to_lower`, base `grepl/sub/gsub/substr/
+  trimws`, `coalesce`), R's `as.character()` number formatting, readr-style
+  date guessing. To do: `separate`, `unnest`, `read_csv(col_types =)`,
+  date-times, ICU-only regex (lookaround, backrefs in patterns).
 - **M3 — the language:** user functions and closures, `if/else`, `for`,
   `lapply/sapply/map`, lists, environments, lazy arguments (promises),
   `{{ }}` and `!!` from rlang.

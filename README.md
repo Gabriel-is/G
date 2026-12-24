@@ -22,12 +22,12 @@ Native: `read_csv`, `filter`, `mutate`, `transmute`, `select` (with
 `head`/`slice_head`, `pull`, `write_csv`; `.by =`; `across()` with
 `where()`, lambdas and formulas; Dates with `as.Date`, `ymd`, `year`,
 `month`, `day`, `wday`, `yday`, `quarter`, `format` and date arithmetic;
-factors with `factor()`, `fct_rev`, `fct_relevel`; `mean sum min max median sd var
+factors with `factor()`, `fct_rev`, `fct_relevel`; stringr's common verbs; `mean sum min max median sd var
 n n_distinct first last cumsum lag lead is.na abs sqrt exp log round
 as.numeric as.integer as.character toupper tolower nchar paste paste0
 ifelse if_else case_when row_number min_rank dense_rank %in%`; `|>` and `%>%`.
 
-Differential tests vs GNU R + dplyr 1.1.4: 55 cases, 54 native PASS, 1
+Differential tests vs GNU R + dplyr 1.1.4: 57 cases, 56 native PASS, 1
 FALLBACK (user-defined function), 0 FAIL.
 
 Benchmark (`bench/groupby.R`: filter, group by 2 keys, 3 aggregates, sort,

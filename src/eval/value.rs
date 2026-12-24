@@ -192,3 +192,45 @@ pub fn print_value(v: &Value) -> Result<()> {
     }
     Ok(())
 }
+
+/// R's as.character() for a double: 15 significant digits, trailing zeros
+/// dropped, and scientific notation when it is no wider than fixed
+/// (R's default scipen = 0), e.g. 1e6 -> "1e+06", 123456 -> "123456".
+pub fn r_num_to_string(x: f64) -> String {
+    if x.is_nan() {
+        return "NaN".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "Inf".into() } else { "-Inf".into() };
+    }
+    if x == 0.0 {
+        return "0".into();
+    }
+    // significant digits needed at 15-digit precision
+    let sci15 = format!("{:.14e}", x);
+    let (mant, exp) = sci15.split_once('e').unwrap_or((&sci15, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let mant = mant.trim_end_matches('0').trim_end_matches('.');
+    let sig = mant.chars().filter(|c| c.is_ascii_digit()).count() as i32;
+    let sci = format!("{mant}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs());
+    let decimals = (sig - 1 - exp).max(0) as usize;
+    let fixed = format!("{:.*}", decimals, x);
+    if fixed.len() > sci.len() { sci } else { fixed }
+}
+
+#[cfg(test)]
+mod r_format_tests {
+    use super::r_num_to_string as f;
+    #[test]
+    fn matches_r() {
+        let cases = [
+            (1e6, "1e+06"), (100000.0, "1e+05"), (123456.0, "123456"), (100001.0, "100001"), (0.1 + 0.2, "0.3"),
+            (1.0 / 3.0, "0.333333333333333"), (1.5e-7, "1.5e-07"), (0.0001, "1e-04"), (0.00012, "0.00012"),
+            (-2.5, "-2.5"), (1e15, "1e+15"), (123456789012.0, "123456789012"), (1e-300, "1e-300"), (3e5, "3e+05"),
+            (250000.0, "250000"), (2.0, "2"),
+        ];
+        for (x, want) in cases {
+            assert_eq!(f(x), want, "{x}");
+        }
+    }
+}

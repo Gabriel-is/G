@@ -14,6 +14,7 @@ use std::collections::HashMap;
 pub use crate::error::NotPorted;
 
 mod across;
+mod stringr;
 pub mod dates;
 mod join;
 mod mask;

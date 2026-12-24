@@ -1,0 +1,121 @@
+id,name,email,note,code
+1,Sam,sam46@example.com,NA,A-664
+2,Ana,ana15@uni.edu,the quick brown fox,B-556
+3,bob,bob2@mail.org,the quick brown fox,B-163
+4,bob,bob80@EXAMPLE.com,Blue whale,A-214
+5,Dmytro,dmytro22@mail.org,green  sea turtle,A-552
+6,NA,x24@mail.org,the quick brown fox,B-424
+7,Chloé,chloé34@example.com,green  sea turtle,C-600
+8,Ana,ana91@uni.edu,red fox,B-492
+9,Zoë,zoë61@mail.org,red fox,A-972
+10,Zoë,zoë3@EXAMPLE.com,green  sea turtle,A-463
+11,Ana,ana80@mail.org,red fox,B-352
+12,  pat ,pat68@uni.edu,NA,C-766
+13,Zoë,zoë5@EXAMPLE.com,red fox,C-625
+14,Zoë,zoë44@uni.edu,,B-702
+15,Zoë,zoë11@mail.org,,B-165
+16,Ana,ana77@EXAMPLE.com,red fox,C-352
+17,eve,eve54@mail.org,red fox,C-033
+18,Ömer,ömer27@mail.org,,A-645
+19,李,李56@uni.edu,Blue whale,NA
+20,李,李59@mail.org,naïve café,B-705
+21,Zoë,zoë38@EXAMPLE.com,the quick brown fox,A-386
+22,  pat ,pat81@EXAMPLE.com,NA,A-503
+23,eve,eve71@uni.edu,red fox,B-711
+24,Sam,sam98@uni.edu,green  sea turtle,C-287
+25,Ömer,ömer89@uni.edu,green  sea turtle,C-872
+26,Ana,ana33@uni.edu,,B-836
+27,  pat ,pat46@uni.edu,green  sea turtle,C-960
+28,李,李23@EXAMPLE.com,green  sea turtle,C-145
+29,  pat ,pat26@uni.edu,NA,C-080
+30,NA,x22@EXAMPLE.com,green  sea turtle,C-277
+31,Ana,ana76@EXAMPLE.com,naïve café,A-777
+32,NA,x92@example.com,the quick brown fox,A-055
+33,Chloé,chloé24@EXAMPLE.com,Blue whale,B-476
+34,Zoë,zoë79@example.com,naïve café,C-924
+35,Zoë,NA,the quick brown fox,B-887
+36,bob,bob71@uni.edu,red fox,B-097
+37,eve,eve44@uni.edu,green  sea turtle,B-419
+38,Sam,sam48@EXAMPLE.com,Blue whale,B-577
+39,Ömer,ömer18@example.com,green  sea turtle,C-000
+40,李,李73@mail.org,green  sea turtle,C-384
+41,李,李29@EXAMPLE.com,green  sea turtle,C-388
+42,李,李21@uni.edu,,B-257
+43,李,NA,green  sea turtle,B-146
+44,Ömer,NA,,B-251
+45,eve,NA,Blue whale,A-491
+46,  pat ,pat32@EXAMPLE.com,NA,NA
+47,Ömer,ömer20@uni.edu,green  sea turtle,B-530
+48,NA,x96@example.com,red fox,B-289
+49,  pat ,pat79@uni.edu,,B-358
+50,Zoë,zoë76@mail.org,red fox,NA
+51,  pat ,pat14@mail.org,red fox,B-609
+52,Sam,sam81@EXAMPLE.com,NA,B-487
+53,李,李93@mail.org,green  sea turtle,A-310
+54,Ana,ana56@uni.edu,,B-146
+55,Chloé,chloé71@EXAMPLE.com,green  sea turtle,B-599
+56,  pat ,pat9@mail.org,green  sea turtle,A-679
+57,Ana,ana55@example.com,the quick brown fox,A-126
+58,bob,bob83@example.com,,B-722
+59,Ömer,ömer79@mail.org,the quick brown fox,A-637
+60,Dmytro,NA,red fox,C-073
+61,eve,NA,naïve café,B-899
+62,Sam,sam56@example.com,green  sea turtle,B-501
+63,Zoë,zoë48@example.com,Blue whale,A-582
+64,NA,x38@mail.org,green  sea turtle,NA
+65,Dmytro,dmytro97@uni.edu,naïve café,A-884
+66,Zoë,zoë50@mail.org,Blue whale,C-349
+67,bob,bob5@example.com,NA,C-464
+68,Dmytro,dmytro60@EXAMPLE.com,green  sea turtle,C-030
+69,  pat ,pat7@mail.org,the quick brown fox,A-767
+70,bob,bob86@EXAMPLE.com,NA,C-639
+71,李,李31@uni.edu,green  sea turtle,C-357
+72,李,李93@uni.edu,,C-443
+73,Zoë,zoë76@mail.org,,A-099
+74,Ana,NA,Blue whale,B-910
+75,Ömer,ömer45@example.com,the quick brown fox,C-943
+76,李,李60@example.com,Blue whale,A-072
+77,Zoë,zoë61@mail.org,naïve café,B-838
+78,Chloé,chloé87@mail.org,red fox,A-352
+79,Zoë,zoë8@example.com,,A-120
+80,NA,x59@mail.org,,A-205
+81,Ana,ana85@example.com,naïve café,C-372
+82,NA,x60@uni.edu,green  sea turtle,NA
+83,Ömer,ömer31@mail.org,,A-661
+84,Sam,sam35@example.com,the quick brown fox,NA
+85,NA,x6@example.com,naïve café,C-578
+86,Zoë,zoë92@example.com,Blue whale,B-094
+87,Ömer,NA,Blue whale,B-406
+88,Ana,NA,NA,B-655
+89,Ana,ana25@mail.org,,B-192
+90,  pat ,pat41@example.com,red fox,A-612
+91,bob,bob28@example.com,the quick brown fox,B-433
+92,Sam,sam67@mail.org,,NA
+93,eve,eve29@example.com,Blue whale,A-798
+94,eve,eve41@mail.org,Blue whale,B-250
+95,bob,bob74@mail.org,green  sea turtle,NA
+96,Dmytro,NA,Blue whale,B-906
+97,bob,NA,NA,C-000
+98,eve,eve98@mail.org,naïve café,NA
+99,Chloé,chloé84@example.com,,NA
+100,李,李49@mail.org,green  sea turtle,NA
+101,Chloé,chloé64@uni.edu,green  sea turtle,NA
+102,  pat ,pat72@example.com,red fox,A-846
+103,Zoë,zoë34@example.com,Blue whale,A-371
+104,Dmytro,dmytro2@mail.org,naïve café,A-744
+105,bob,bob78@mail.org,,B-783
+106,李,李16@uni.edu,green  sea turtle,A-472
+107,Sam,sam57@example.com,NA,A-545
+108,Ömer,ömer77@example.com,red fox,B-701
+109,Ana,ana1@example.com,naïve café,C-902
+110,Zoë,zoë28@mail.org,green  sea turtle,B-575
+111,  pat ,pat97@mail.org,green  sea turtle,A-833
+112,NA,x8@EXAMPLE.com,the quick brown fox,A-851
+113,Dmytro,dmytro5@example.com,Blue whale,C-288
+114,Dmytro,dmytro97@uni.edu,the quick brown fox,C-638
+115,bob,bob49@example.com,red fox,C-635
+116,Chloé,chloé3@uni.edu,,NA
+117,eve,eve65@EXAMPLE.com,naïve café,B-460
+118,Sam,sam89@example.com,naïve café,B-371
+119,Sam,NA,NA,B-293
+120,bob,NA,NA,C-883

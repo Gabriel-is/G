@@ -485,3 +485,46 @@ fn readr_date_guess_rules() {
     let df = run(&format!("result <- {}", csv("notdate", "a,b\n1,2024-1-2\n")));
     assert_eq!(df.column("b").unwrap().dtype(), &DataType::String);
 }
+
+const TXT: &str = "s\nabcdef\nNA\nab\n";
+
+#[test]
+fn str_sub_positions_match_stringr() {
+    let df = run(&format!("result <- {} |> mutate(a = str_sub(s, -3, -2), b = str_sub(s, 5, 10))", csv("ss", TXT)));
+    assert_eq!(strs(&df, "a"), vec![Some("de".into()), None, Some("a".into())]);
+    assert_eq!(strs(&df, "b"), vec![Some("ef".into()), None, Some("".into())]);
+}
+
+#[test]
+fn replacement_backrefs_and_dollars() {
+    let df = run(&format!(
+        "result <- {} |> mutate(d = str_replace(s, \"(\\\\d+)-(\\\\d+)-(\\\\d+)\", \"\\\\3/\\\\2/\\\\1\"), m = str_replace(\"a.b\", \"\\\\.\", \"$\"))",
+        csv("rep", "s\n2024-01-05\n")
+    ));
+    assert_eq!(strs(&df, "d"), vec![Some("05/01/2024".into())]);
+    assert_eq!(strs(&df, "m"), vec![Some("a$b".into())]);
+}
+
+#[test]
+fn str_c_propagates_na_but_grepl_does_not() {
+    let df = run(&format!("result <- {} |> mutate(c = str_c(\"x\", s), g = grepl(\"a\", s), d = str_detect(s, \"a\"))", csv("na_s", TXT)));
+    assert_eq!(strs(&df, "c")[1], None);
+    assert_eq!(bools(&df, "g")[1], Some(false));
+    assert_eq!(bools(&df, "d")[1], None);
+}
+
+#[test]
+fn numbers_become_strings_like_as_character() {
+    let df = run(&format!("result <- {} |> mutate(p = paste(x, 2.5), q = str_c(\"#\", x), r = as.character(x))", csv("num_s", "x\n2\n1000000\n")));
+    assert_eq!(strs(&df, "p"), vec![Some("2 2.5".into()), Some("1e+06 2.5".into())]); // R: as.character(1e6) is "1e+06"
+    assert_eq!(strs(&df, "q")[0], Some("#2".into()));
+    assert_eq!(strs(&df, "r")[1], Some("1e+06".into()));
+}
+
+#[test]
+fn icu_only_regex_falls_back() {
+    let mut it = Interp::new();
+    it.autoprint = false;
+    let err = it.run(&parse(&format!("result <- {} |> mutate(z = str_detect(s, \"a(?=b)\"))", csv("look", TXT))).unwrap()).unwrap_err();
+    assert!(err.downcast_ref::<g::eval::NotPorted>().is_some(), "{err}");
+}

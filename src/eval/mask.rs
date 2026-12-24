@@ -146,7 +146,7 @@ impl<'a> Mask<'a> {
     }
 
     /// Best-effort static type check: does this R expression produce numbers?
-    fn is_numeric(&self, e: &A) -> bool {
+    pub(super) fn is_numeric(&self, e: &A) -> bool {
         match e {
             A::Num(_) | A::Int(_) => true,
             A::Ident(n) => match self.schema.get(n) {
@@ -157,7 +157,8 @@ impl<'a> Mask<'a> {
             A::Binary { op, .. } => ["+", "-", "*", "/", "^", "%%", "%/%"].contains(&op.as_str()),
             A::Call { f, args } => match f.as_str() {
                 "mean" | "sum" | "min" | "max" | "median" | "sd" | "var" | "n" | "n_distinct" | "abs" | "sqrt" | "exp"
-                | "log" | "round" | "as.numeric" | "as.double" | "as.integer" | "cumsum" | "nchar" => true,
+                | "log" | "round" | "as.numeric" | "as.double" | "as.integer" | "cumsum" | "nchar" | "str_length" | "str_count"
+                | "row_number" | "min_rank" | "dense_rank" => true,
                 "lag" | "lead" | "first" | "last" => args.first().is_some_and(|a| self.is_numeric(&a.value)),
                 _ => false,
             },
@@ -313,6 +314,9 @@ impl<'a> Mask<'a> {
     }
 
     fn call(&self, f: &str, args: &[Arg]) -> Result<Expr> {
+        if let Some(e) = self.stringr(f, args)? {
+            return Ok(e);
+        }
         let na_rm = self.na_rm(args);
         Ok(match f {
             "mean" | "sum" | "median" | "sd" | "var"
@@ -517,10 +521,10 @@ impl<'a> Mask<'a> {
                 }
             }
             "as.integer" => self.positional(args, 0)?.cast(DataType::Int32),
-            "as.character" => self.positional(args, 0)?.cast(DataType::String),
-            "toupper" => self.positional(args, 0)?.str().to_uppercase(),
-            "tolower" => self.positional(args, 0)?.str().to_lowercase(),
-            "nchar" => self.positional(args, 0)?.str().len_chars().cast(DataType::Int32),
+            "as.character" => {
+                let a = args.first().ok_or_else(|| anyhow!("as.character() needs an argument"))?;
+                self.as_character(&a.value)?
+            }
             "paste" | "paste0" => {
                 let sep = match args.iter().find(|a| a.name.as_deref() == Some("sep")) {
                     Some(Arg { value: A::Str(s), .. }) => s.clone(),
@@ -530,7 +534,7 @@ impl<'a> Mask<'a> {
                 let parts: Vec<Expr> = args
                     .iter()
                     .filter(|a| a.name.is_none())
-                    .map(|a| self.expr(&a.value).map(|e| e.cast(DataType::String).fill_null(lit("NA"))))
+                    .map(|a| self.as_character(&a.value).map(|e| e.fill_null(lit("NA"))))
                     .collect::<Result<_>>()?;
                 concat_str(parts, &sep, false)
             }

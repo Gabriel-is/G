@@ -98,7 +98,7 @@ class Pipe:
     def step(self):
         kinds = ["filter", "mutate", "arrange", "summarise", "count", "distinct", "select", "gmutate", "gfilter",
                  "bysum", "bymutate", "rank", "across_m", "across_s", "chain", "gbexpr",
-                 "dfilter", "dparts", "ddiff", "dsum", "fct", "fct_rev"]
+                 "dfilter", "dparts", "ddiff", "dsum", "fct", "fct_rev", "str_m", "str_f", "str_num"]
         if not self.num:
             kinds = ["arrange", "distinct"] if self.chr else ["arrange"]
         kind = rng.choice(kinds)
@@ -208,6 +208,26 @@ class Pipe:
             # computed key is numeric/logical; keep only the summary afterwards
             return (f"group_by({v} = {rng.choice([f'{col} > 0', f'{col} %/% 10'])}) |> "
                     f"summarise({a} = n(), .groups = \"drop\") |> select({a})")
+        plain_chr = [c for c in self.chr if c not in self.fcts]
+        if kind == "str_m" and plain_chr:
+            c = rng.choice(plain_chr)
+            v = self.fresh()
+            e = rng.choice([
+                f"str_to_upper({c})", f"str_to_lower({c})", f"str_sub({c}, {rng.choice([1, 2, -2])}, {rng.choice([1, 2, -1])})",
+                f'str_replace_all({c}, "[ab]", "_")', f'str_c({c}, "-", {c})', f'str_pad({c}, 4, pad = "*")',
+                f'str_replace({c}, "^(.)", "<\\\\1>")', f"str_trim(str_c(' ', {c}, ' '))", f'paste0({c}, "!")',
+            ])
+            self.chr.append(v)
+            return f"mutate({v} = {e})"
+        if kind == "str_f" and plain_chr:
+            c = rng.choice(plain_chr)
+            return rng.choice([f'filter(str_detect({c}, "^[a-c]"))', f'filter(!str_detect({c}, "b", negate = TRUE) | is.na({c}))',
+                               f"filter(str_length({c}) > 1)", f'filter(grepl("a", {c}))'])
+        if kind == "str_num" and self.num:
+            c = rng.choice(self.num)
+            v = self.fresh()
+            self.chr.append(v)
+            return rng.choice([f'mutate({v} = paste("v", {c}))', f"mutate({v} = as.character({c} * 1000))", f'mutate({v} = str_c({c}, "u"))'])
         if kind == "fct" and self.chr:
             c = rng.choice(self.chr)
             if c in self.fcts:
@@ -263,7 +283,7 @@ with tempfile.TemporaryDirectory() as tmp:
         data = os.path.join(tmp, f"d{i}.csv")
         gen_data(data)
         pipe = gen_pipeline()
-        body = f'library(dplyr)\nlibrary(readr)\nlibrary(lubridate)\nlibrary(forcats)\nd <- read_csv("{data}", show_col_types = FALSE)\nresult <- {pipe}\n'
+        body = f'library(dplyr)\nlibrary(readr)\nlibrary(lubridate)\nlibrary(forcats)\nlibrary(stringr)\nd <- read_csv("{data}", show_col_types = FALSE)\nresult <- {pipe}\n'
         r_out, g_out = os.path.join(tmp, "r.csv"), os.path.join(tmp, "g.csv")
         for p in (r_out, g_out):
             if os.path.exists(p):
