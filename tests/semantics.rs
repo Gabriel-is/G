@@ -474,3 +474,14 @@ fn duplicated_levels_are_an_error() {
     let src = format!("result <- {} |> mutate(f = factor(s, levels = c(\"a\", \"a\")))", csv("fct4", "s\na\n"));
     assert!(it.run(&parse(&src).unwrap()).unwrap_err().to_string().contains("duplicated"));
 }
+
+#[test]
+fn readr_date_guess_rules() {
+    // readr: YYYY-MM-DD makes a date column even if a value is impossible (that value is NA)
+    let df = run(&format!("result <- {}", csv("baddate", "a,b\n1,2024-13-45\n2,2024-01-02\n")));
+    assert_eq!(df.column("b").unwrap().dtype(), &DataType::Date);
+    assert_eq!(df.column("b").unwrap().null_count(), 1);
+    // ...but 2024-1-2 is just text
+    let df = run(&format!("result <- {}", csv("notdate", "a,b\n1,2024-1-2\n")));
+    assert_eq!(df.column("b").unwrap().dtype(), &DataType::String);
+}

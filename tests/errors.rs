@@ -69,3 +69,13 @@ fn not_ported_falls_back_to_r_without_the_flag() {
     assert_eq!(code, 0, "{err}");
     assert!(err.contains("GNU R instead"), "{err}");
 }
+
+#[test]
+fn date_time_columns_fall_back() {
+    let dir = std::env::temp_dir().join(format!("g-dt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let csv = dir.join("t.csv");
+    std::fs::write(&csv, "a,t\n1,2024-01-02 10:00:00\n2,NA\n").unwrap();
+    let (code, err) = run(&format!("d <- read_csv(\"{}\")\nprint(nrow(d))\n", csv.display()), true);
+    assert_eq!(code, 3, "{err}");
+}

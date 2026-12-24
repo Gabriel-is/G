@@ -104,8 +104,6 @@ impl Interp {
                 let path = self.string_arg(args, 0, "file")?;
                 let lf = LazyCsvReader::new(PlRefPath::new(path.as_str()))
                     .with_has_header(true)
-                    // readr parses ISO dates into Date columns
-                    .with_try_parse_dates(true)
                     // readr's default na = c("", "NA")
                     .with_null_values(Some(NullValues::AllColumns(vec!["".into(), "NA".into()])))
                     .with_infer_schema_length(Some(10_000))
@@ -118,16 +116,36 @@ impl Interp {
                     .map(|(n, _)| col(n.clone()).cast(DataType::Float64))
                     .collect();
                 let lf = if casts.is_empty() { lf } else { lf.with_columns(casts) };
-                // readr guesses types from the first 1000 rows; a text column
-                // that is all NA there is logical in R.
-                let head = lf.clone().limit(1000).collect()?;
-                let all_na: Vec<Expr> = head
-                    .columns()
+                // readr guesses types from the first 1000 rows: a text column
+                // that is all NA there is logical, one whose values all look like
+                // ISO dates is a Date. Only the text columns are read for this.
+                let text: Vec<Expr> = schema
                     .iter()
-                    .filter(|c| c.dtype() == &DataType::String && c.null_count() == c.len())
-                    .map(|c| col(c.name().clone()).cast(DataType::Boolean))
+                    .filter(|(_, dt)| *dt == &DataType::String)
+                    .map(|(n, _)| col(n.clone()))
                     .collect();
-                let lf = if all_na.is_empty() { lf } else { lf.with_columns(all_na) };
+                let mut guessed: Vec<Expr> = Vec::new();
+                if !text.is_empty() {
+                    let head = lf.clone().select(text).limit(1000).collect()?;
+                    for c in head.columns() {
+                        let name = c.name().clone();
+                        if c.null_count() == c.len() {
+                            guessed.push(col(name).cast(DataType::Boolean));
+                        } else if c.str()?.iter().flatten().all(|v| readr_guess(v) != Guess::Text) {
+                            let kinds: Vec<Guess> = c.str()?.iter().flatten().map(readr_guess).collect();
+                            if kinds.iter().any(|k| *k != Guess::Date) {
+                                not_ported!("reading date-time, time or YYYY/MM/DD columns ({name})");
+                            }
+                            guessed.push(col(name).str().to_date(StrptimeOptions {
+                                format: Some("%Y-%m-%d".into()),
+                                strict: false,
+                                exact: true,
+                                cache: true,
+                            }));
+                        }
+                    }
+                }
+                let lf = if guessed.is_empty() { lf } else { lf.with_columns(guessed) };
                 return Ok(Value::Frame(Frame { lf, groups: vec![] }));
             }
             "as.Date" | "ymd" if args.iter().filter(|a| a.name.is_none()).count() == 1 && args.iter().all(|a| a.name.is_none()) => {
@@ -137,6 +155,12 @@ impl Interp {
                     Value::Num(x) if f == "as.Date" => Value::Date(x.iter().map(|o| o.map(|d| d.floor() as i32)).collect()),
                     v => not_ported!("{f}() on {}", v.type_name()),
                 });
+            }
+            // g-only: print the optimized Polars plan for a frame (perf work)
+            "g_explain" => {
+                let f = self.frame_arg(args)?;
+                println!("{}", f.lf.describe_optimized_plan()?);
+                return Ok(Value::Null);
             }
             "c" => return concat_values(args.iter().map(|a| self.eval(&a.value)).collect::<Result<Vec<_>>>()?),
             "print" => {
@@ -301,4 +325,34 @@ impl Interp {
         }
     }
 
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Guess {
+    Text,
+    Date,
+    OtherTemporal,
+}
+
+/// What readr's type guess makes of one text value (only the temporal cases
+/// matter here; numbers were already typed by the CSV reader).
+fn readr_guess(s: &str) -> Guess {
+    let b = s.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b.get(r).is_some_and(|x| x.iter().all(u8::is_ascii_digit));
+    let ymd = |sep: u8| b.len() >= 10 && digits(0..4) && b[4] == sep && digits(5..7) && b[7] == sep && digits(8..10);
+    let hm = |at: usize| b.len() >= at + 5 && digits(at..at + 2) && b[at + 2] == b':' && digits(at + 3..at + 5);
+    if b.len() == 10 && ymd(b'-') {
+        // readr guesses the column as a date even when a value isn't a real date (it reads as NA)
+        return Guess::Date;
+    }
+    if b.len() == 10 && ymd(b'/') {
+        return Guess::OtherTemporal;
+    }
+    if ymd(b'-') && b.len() > 10 && (b[10] == b' ' || b[10] == b'T') && hm(11) {
+        return Guess::OtherTemporal;
+    }
+    if (b.len() == 5 || b.len() == 8) && hm(0) {
+        return Guess::OtherTemporal;
+    }
+    Guess::Text
 }

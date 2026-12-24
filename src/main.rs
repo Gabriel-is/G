@@ -5,6 +5,11 @@
 //! script always produces an answer. See src/error.rs for the exit codes.
 
 use g::error::{kind, Kind};
+
+// Polars allocates heavily; mimalloc is much faster than the system allocator
+// (Polars' own Python wheels ship with a custom allocator too).
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use g::{eval, parser};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::{exit, Command};
