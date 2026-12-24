@@ -19,3 +19,11 @@ codegen-units = 4
 
 [profile.dev]
 opt-level = 1
+
+# Fastest build, for benchmarks and releases (slow to compile):
+#   cargo build --profile dist
+# On a machine you only run g on, also add RUSTFLAGS="-C target-cpu=native".
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1

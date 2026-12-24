@@ -84,3 +84,18 @@ the others are rewritten by hand in their own APIs. The gap to Polars-py
 (~20%) is g's own overhead around the same engine: integer-to-double casts
 on read, the readr-style type guess on the first 1000 rows, and float
 formatting on write. Closing it is a tracked perf bite.
+
+### After the read fix and with the `dist` profile (Dec 24)
+
+`cargo build --profile dist` with `RUSTFLAGS="-C target-cpu=x86-64-v3"`
+(Polars' own Python wheels are built this way), 5 timed runs, median s:
+
+| script | dplyr | data.table | DuckDB-py | **g** | Polars-py |
+|---|---|---|---|---|---|
+| groupby.R (3M rows) | 3.60 | 1.00 | 0.63 | **0.63** | 0.52 |
+| join.R (2M x 100k) | 1.87 | 0.63 | 0.36 | **0.30** | 0.29 |
+
+g now matches Polars-py on the join and DuckDB on the group-by. The
+remaining group-by gap is the readr-compatible read (type guess on the
+first 1000 rows, integers read as doubles). Timings on this 2-CPU box vary
+by about ±15% between runs.
